@@ -1,0 +1,7 @@
+# Merge planning v0.2
+
+MergeEngine.plan accepts immutable local and incoming record snapshots and an app-defined MergeAdapter. Identity is exact, case-sensitive, stable and nonblank; the app is responsible for canonicalization and semantic equality. Duplicate identities within either input are rejected rather than silently collapsed. The engine classifies incoming records as additions, identical records or conflicts. Local-only records are retained. Output preserves local order and appends incoming-only records in incoming order.
+
+A plan exposes counts and conflicts. resolve requires exactly one explicit decision per conflict (KEEP_LOCAL or USE_INCOMING); resolveAll provides an explicit bulk policy. No default overwrite, timestamp winner, deletion or field-level merge. Planning and resolution do not mutate inputs or persist data. Default limit is 100,000 records per side; memory is proportional to record count and caller-provided record sizes.
+
+Apps must validate the archive, decode domain records, choose identities (e.g. stable UUID rather than title alone), verify referential integrity, handle assets and schema migrations, and commit results transactionally after checking that the live revision has not changed since planning. Preserve a recovery snapshot. Do not treat this planner as a transactional database merge or an archive merge. App adapters, attachment reconciliation, field-level conflict resolution, durable recovery and Android integration are future work.
