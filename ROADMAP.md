@@ -1,0 +1,64 @@
+# GoblinEngine roadmap
+
+Last updated: 2026-12-03
+
+## Mission
+
+Build a reusable local-first engine for Goblin apps. Users own their data, can export it in documented formats, and can use their apps without accounts, telemetry or mandatory servers.
+
+## Phase 1 — Core foundation (v0.1, in review)
+
+- [x] Kotlin/JVM foundation and Java 17 configuration.
+- [x] Bounded reads, SHA-256, safe asset paths and atomic file writes.
+- [x] Initial unit tests and architecture documentation authored.
+- [ ] Merge foundation PR #1 after review.
+- [ ] Add Gradle wrapper and CI; verify tests pass.
+
+## Phase 2 — Portable backups (v0.2)
+
+- [ ] Document a versioned ZIP format with manifest, app identifier, schema version and checksums.
+- [ ] Support database snapshots, separate image assets and optional Markdown notes.
+- [ ] Validate archive paths, sizes, checksums and compatibility before restore.
+- [ ] Stage restores, preserve safety snapshots and support rollback.
+- [ ] Define explicit replace and app-specific merge policies.
+- [ ] Test round trips, corrupt archives, interrupted writes and malicious paths.
+
+## Phase 3 — Android persistence (v0.3)
+
+- [ ] Provide Android storage and Storage Access Framework adapters.
+- [ ] Provide SQLite/Room migration helpers without imposing a shared domain schema.
+- [ ] Implement consistent database snapshots, including WAL handling.
+- [ ] Support app-private assets and user-selected export destinations.
+- [ ] Test migration and recovery on supported Android versions.
+
+## Phase 4 — BookGoblin pilot (v0.4)
+
+- [ ] Integrate engine incrementally; preserve existing SQLite data and legacy JSON imports.
+- [ ] Preserve covers, notes, wishlist, settings and supported activity/history data.
+- [ ] Maintain compatibility with existing backup versions.
+- [ ] Verify upgrades, export/import and rollback on real devices.
+
+## Phase 5 — Goblin ecosystem (v0.5)
+
+- [ ] Integrate FitGoblin and GearGoblin using app-specific adapters.
+- [ ] Extract reusable components only after validating them in multiple apps.
+- [ ] Document integration, versioning and compatibility contracts.
+
+## Phase 6 — Shared design system (v0.6)
+
+- [ ] Define shared typography, colors, spacing and accessible components.
+- [ ] Keep app-specific identity and domain UI independent.
+- [ ] Publish reusable Android UI components and examples.
+
+## Stable release (v1.0)
+
+- [ ] All supported apps pass migration and backup recovery tests.
+- [ ] Reproducible builds, documented APIs and stable format specifications.
+- [ ] No destructive migration fallback or mandatory cloud dependency.
+- [ ] Document limitations and release compatibility policy.
+
+## Scope boundaries
+
+Optional sync, encryption and cross-platform clients are future proposals, not release commitments. Each app owns its domain schema; the engine owns reusable infrastructure. Never sacrifice recoverability for convenience.
+
+Version labels are proposed milestones, not release dates. Checked foundation items indicate authored work, not verified or merged code. See [foundation PR #1](https://github.com/RobinV87/GoblinEngine/pull/1).
