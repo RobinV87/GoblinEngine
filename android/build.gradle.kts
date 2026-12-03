@@ -1,5 +1,6 @@
 plugins {
     id("com.android.library")
+    `maven-publish`
     kotlin("android")
 }
 repositories {
@@ -11,6 +12,7 @@ version = rootProject.version
 android {
     namespace = "com.goblinengine.android"
     compileSdk = 36
+    publishing { singleVariant("release") { withSourcesJar() } }
     defaultConfig {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -27,4 +29,16 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:core:1.6.1")
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("release") {
+            artifactId = "goblinengine-android"
+            afterEvaluate { from(components["release"]) }
+        }
+    }
+    repositories {
+        maven { name = "bundle"; url = uri(rootProject.layout.buildDirectory.dir("maven-repository")) }
+    }
 }

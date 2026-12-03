@@ -1,0 +1,35 @@
+name: Package GoblinEngine
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '**/build.gradle.kts'
+      - '.github/workflows/package.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: gradle/actions/wrapper-validation@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew --no-daemon :test :android:testDebugUnitTest :publishCorePublicationToBundleRepository :android:publishReleasePublicationToBundleRepository
+      - name: Check packaged coordinates
+        run: |
+          test -f build/maven-repository/com/goblinengine/goblinengine-core/0.3.0/goblinengine-core-0.3.0.jar
+          test -f build/maven-repository/com/goblinengine/goblinengine-android/0.3.0/goblinengine-android-0.3.0.aar
+          grep -q goblinengine-core build/maven-repository/com/goblinengine/goblinengine-android/0.3.0/goblinengine-android-0.3.0.pom
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goblinengine-maven-0.3.0
+          path: build/maven-repository/
+          if-no-files-found: error
