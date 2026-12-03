@@ -1,0 +1,5 @@
+# Private distribution
+
+Run Publish private engine packages manually on main. The repository-scoped GITHUB_TOKEN publishes Maven artifacts to https://maven.pkg.github.com/robinv87/goblinengine. Verify both packages remain private and version 0.3.0 exists before enabling consumers. Never republish a changed version; increment the version for changes. A partial publication requires inspecting existing versions before retrying.
+
+GitHub Maven packages inherit repository access. Do not assume a public consumer's GITHUB_TOKEN can read the private repository. Use a classic PAT with read:packages and the private repository access required by GitHub, preferably a dedicated minimally privileged account. Never paste tokens into source or chat. For BookGoblin use a protected environment restricted to main, with reviewer approval where available, and no secret-bearing PR builds. Public APKs necessarily contain engine bytecode; private distribution protects source access, not reverse engineering. No credentials or package visibility changes are performed by this PR.

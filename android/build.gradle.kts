@@ -40,5 +40,13 @@ publishing {
     }
     repositories {
         maven { name = "bundle"; url = uri(rootProject.layout.buildDirectory.dir("maven-repository")) }
+        maven {
+            name = "githubPackages"
+            url = uri("https://maven.pkg.github.com/robinv87/goblinengine")
+            credentials {
+                username = providers.environmentVariable("GITHUB_ACTOR").orNull
+                password = providers.environmentVariable("GOBLIN_PUBLISH_TOKEN").orNull
+            }
+        }
     }
 }
