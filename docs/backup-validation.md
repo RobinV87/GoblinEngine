@@ -1,0 +1,5 @@
+# Backup validation
+
+BackupValidator.validate takes a local ZIP path, expected app ID, supported schema range and configurable BackupLimits. Valid returns the parsed manifest; Invalid returns a diagnostic. It does not modify or extract files. It checks central-directory and streaming entry agreement, duplicate/conflicting paths, actual inflated byte limits, CRC and SHA-256, exact manifest membership, format version and app/schema compatibility. The manifest parser rejects unknown and duplicate fields in format v1.
+
+This is integrity checking, not authentication or domain validation. The caller must keep the archive stable during validation; a future restore must validate the exact bytes it stages, not rely on an earlier report. Limits bound inflated payload and manifest, not all CPU or compressed input costs; ZIP central-directory parsing can allocate before entry limits are checked. Use a trusted local staging location, external input size limits and background execution. Android compatibility, safe extraction, restore and merge are not implemented here.
