@@ -1,0 +1,9 @@
+# Migration utilities
+
+MigrationPlan validates the complete consecutive upgrade route before any step runs. SchemaMigrations runs inside SQLiteOpenHelper's existing transaction; callbacks must not commit, change user_version or perform external side effects. Missing steps and failed integrity/foreign-key checks abort the upgrade. No destructive downgrade fallback. App supplies domain checks and schema changes.
+
+Before opening a newer helper, close all old handles and call MigrationSafety.backupExisting with an unused destination in durable private storage (not cache). It checkpoints the old database without invoking schema upgrades and exports a verified snapshot using the old schema version. The app must enforce exclusive access throughout backup and upgrade and retain the archive. This is opt-in orchestration, not automatic rollback after a successful upgrade. The archive covers the database only; coordinate assets/settings separately. Use the existing restore infrastructure with app-specific layout and closed handles for recovery. No power-loss guarantee.
+
+LegacyImporter reads bounded source bytes, hashes them, and runs app-defined parsing, insertion and exact verification inside one owner transaction. Its reserved goblin_import_history table stores ID, source hash and completion time atomically with records. Repeating the same ID/hash is a no-op; changed content with the same ID is rejected. Never delete the source automatically. App owns JSON format, duplicate policy, asset references and semantic validation; callbacks must not perform nontransactional side effects. Existing BookGoblin migrations are not replaced yet.
+
+JVM tests cover route planning; Android instrumentation covers failed import rollback, repeat import and schema upgrade. Runtime execution and safety backup tests remain pending.
