@@ -6,7 +6,7 @@ Last updated: 2026-12-03
 
 Build a reusable local-first engine for Goblin apps. Users own their data, can export it in documented formats, and can use their apps without accounts, telemetry or mandatory servers.
 
-## Phase 1 — Core foundation (v0.1, verification pending)
+## Phase 1 — Core foundation (v0.1, complete)
 
 - [x] Kotlin/JVM foundation and Java 17 configuration.
 - [x] Bounded reads, SHA-256, safe asset paths and atomic file writes.
@@ -14,7 +14,7 @@ Build a reusable local-first engine for Goblin apps. Users own their data, can e
 - [x] Merge foundation PR #1 after review.
 - [x] Add Gradle wrapper.
 - [x] Configure GitHub Actions CI.
-- [ ] Verify CI build and tests pass.
+- [x] Verify CI build and tests pass ([successful CI run](https://github.com/RobinV87/GoblinEngine/actions/runs/47107294978)).
 
 ## Phase 2 — Portable backups (v0.2)
 
