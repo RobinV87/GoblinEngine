@@ -59,6 +59,24 @@ class GoblinDatabase(context: Context, options: DatabaseOptions, schema: Databas
         } finally { active-- }
     }
 
+    /** Exclusive snapshot; all database access must go through this owner. */
+    fun snapshot(directory: java.io.File, maxBytes: Long = 256L * 1024 * 1024): DatabaseSnapshot = synchronized(lock) {
+        check(!closed && active == 0) { "Database unavailable for snapshot" }
+        require(maxBytes > 0)
+        active++
+        try {
+            val db = helper.writableDatabase
+            val version = db.version
+            val source = java.io.File(db.path).canonicalFile
+            db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
+                check(cursor.moveToFirst() && cursor.getInt(0) == 0 &&
+                    cursor.getInt(1) == cursor.getInt(2)) { "WAL checkpoint incomplete" }
+            }
+            helper.close()
+            DatabaseSnapshots.copyClosed(source, directory, version, maxBytes)
+        } finally { active-- }
+    }
+
     fun schemaVersion(): Int = read { it.version }
 
     /** Returns SQLite's diagnostics; an empty list is not a successful check. */
