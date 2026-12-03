@@ -72,7 +72,7 @@ class DocumentStorage(context: Context) {
         require(DocumentsContract.isTreeUri(uri))
         val flags = result.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         require(flags == (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
-        resolver.takePersistableUriPermission(uri, flags)
+        resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         return uri
     }
     fun hasFolderAccess(uri: Uri): Boolean = resolver.persistedUriPermissions.any {
