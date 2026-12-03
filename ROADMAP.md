@@ -27,13 +27,14 @@ Build a reusable local-first engine for Goblin apps. Users own their data, can e
 
 ## Phase 3 — Android persistence (v0.3)
 
-- [ ] Verify Android library module build, core dependency and lint in CI.
+- [x] Verify Android library module build, core dependency and lint in CI.
 
-- [ ] Provide Android storage and Storage Access Framework adapters.
-- [ ] Provide SQLite/Room migration helpers without imposing a shared domain schema.
-- [ ] Implement consistent database snapshots, including WAL handling.
-- [ ] Support app-private assets and user-selected export destinations.
-- [ ] Test migration and recovery on supported Android versions.
+- [x] Provide Android storage and Storage Access Framework adapters.
+- [x] Provide native SQLite migration helpers without imposing a shared domain schema.
+- [x] Implement consistent database snapshots, including WAL handling.
+- [x] Support app-private assets and user-selected export destinations.
+- [ ] Verify emulator instrumentation on API 26 and 36.
+- [ ] Complete physical-device and document-provider acceptance tests.
 
 ## Phase 4 — BookGoblin pilot (v0.4)
 

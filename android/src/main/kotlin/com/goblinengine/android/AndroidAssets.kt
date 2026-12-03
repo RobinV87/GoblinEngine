@@ -27,7 +27,8 @@ class AndroidAssets(context: Context) {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         require(bounds.outWidth in 1..32768 && bounds.outHeight in 1..32768) { "Invalid image dimensions" }
         var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight).toLong() > maxDimension.toLong() * sample) sample *= 2
+        // Keep enough decoded pixels for the final resize without upscaling.
+        while (maxOf(bounds.outWidth, bounds.outHeight).toLong() >= maxDimension.toLong() * sample * 2) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         val bitmap = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)) { "Invalid image" }
         try {
