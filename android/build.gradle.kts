@@ -1,0 +1,27 @@
+plugins {
+    id("com.android.library")
+    kotlin("android")
+}
+repositories {
+    google()
+    mavenCentral()
+}
+group = "com.goblinengine"
+version = rootProject.version
+android {
+    namespace = "com.goblinengine.android"
+    compileSdk = 36
+    defaultConfig {
+        minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+kotlin { jvmToolchain(17) }
+dependencies {
+    api(project(":"))
+    testImplementation("junit:junit:4.13.2")
+}

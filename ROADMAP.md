@@ -16,16 +16,18 @@ Build a reusable local-first engine for Goblin apps. Users own their data, can e
 - [x] Configure GitHub Actions CI.
 - [x] Verify CI build and tests pass ([successful CI run](https://github.com/RobinV87/GoblinEngine/actions/runs/47107294978)).
 
-## Phase 2 — Portable backups (v0.2)
+## Phase 2 — Portable backups (v0.2, JVM implementation verified)
 
-- [ ] Document a versioned ZIP format with manifest, app identifier, schema version and checksums.
-- [ ] Support database snapshots, separate image assets and optional Markdown notes.
-- [ ] Validate archive paths, sizes, checksums and compatibility before restore.
-- [ ] Stage restores, preserve safety snapshots and support rollback.
-- [ ] Define explicit replace and app-specific merge policies.
-- [ ] Test round trips, corrupt archives, interrupted writes and malicious paths.
+- [x] Document a versioned ZIP format with manifest, app identifier, schema version and checksums.
+- [x] Support generic backup payloads including separate assets and notes; consistent SQLite snapshots remain Phase 3.
+- [x] Validate archive paths, sizes, checksums and compatibility before restore.
+- [x] Stage restores, preserve safety snapshots and support rollback.
+- [x] Define explicit replace and app-specific merge policies.
+- [x] Test round trips, corrupt archives, simulated interruption and malicious paths (physical power-loss durability not verified).
 
 ## Phase 3 — Android persistence (v0.3)
+
+- [ ] Verify Android library module build, core dependency and lint in CI.
 
 - [ ] Provide Android storage and Storage Access Framework adapters.
 - [ ] Provide SQLite/Room migration helpers without imposing a shared domain schema.
