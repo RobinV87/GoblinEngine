@@ -81,9 +81,14 @@ class DocumentStorage(context: Context) {
     fun releaseFolder(uri: Uri) {
         content(uri)
         val permission = resolver.persistedUriPermissions.firstOrNull { it.uri == uri } ?: return
-        val flags = (if (permission.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
-            (if (permission.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
-        if (flags != 0) resolver.releasePersistableUriPermission(uri, flags)
+        when {
+            permission.isReadPermission && permission.isWritePermission ->
+                resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            permission.isReadPermission ->
+                resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            permission.isWritePermission ->
+                resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
     }
 
     fun stageImport(uri: Uri, appId: String, schemas: IntRange, limits: BackupLimits = BackupLimits(),
