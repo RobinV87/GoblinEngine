@@ -8,19 +8,28 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipFile
 
+enum class RestoreCheckpoint { ORIGINAL_MOVED, ACTIVATED }
+
 data class RestoreResult(val manifest: BackupManifest, val recovery: Path?)
 
 /** Offline directory replacement. Caller must close databases and hold exclusive access. */
 object BackupRestore {
     fun restore(archive: Path, destination: Path, appId: String, schemas: IntRange,
                 limits: BackupLimits = BackupLimits(),
-                approve: (BackupManifest) -> Boolean): RestoreResult {
+                approve: (BackupManifest) -> Boolean): RestoreResult =
+        restoreInternal(archive, destination, appId, schemas, limits, approve) { }
+
+    internal fun restoreInternal(archive: Path, destination: Path, appId: String, schemas: IntRange,
+                limits: BackupLimits, approve: (BackupManifest) -> Boolean,
+                checkpoint: (RestoreCheckpoint) -> Unit): RestoreResult {
         val target = destination.toAbsolutePath().normalize()
         val parent = requireNotNull(target.parent).toRealPath()
         require(target.parent == parent) { "Destination parent must be canonical" }
         require(!Files.isSymbolicLink(target))
         require(!Files.exists(target) || Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS))
         require(!archive.toRealPath().startsWith(target)) { "Archive must be outside live data" }
+        val journal = RestoreJournal(target)
+        require(!journal.pending()) { "Recover pending restore first" }
         val work = Files.createTempDirectory(parent, ".goblin-restore-")
         val staged = Files.createDirectory(work.resolve("payload"))
         val copy = work.resolve("backup.zip")
@@ -70,22 +79,23 @@ object BackupRestore {
                 }
             }
             require(approve(manifest)) { "Restore declined" }
-            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-                val old = parent.resolve(".goblin-recovery-" + UUID.randomUUID())
-                Files.move(target, old, StandardCopyOption.ATOMIC_MOVE)
-                recovery = old
-            }
+            val hadOriginal = Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+            val old = if (hadOriginal) parent.resolve(".goblin-recovery-" + UUID.randomUUID()) else null
+            journal.begin(old)
             try {
-                Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE)
-            } catch (failure: Exception) {
-                val old = recovery
                 if (old != null) {
-                    try {
-                        Files.move(old, target, StandardCopyOption.ATOMIC_MOVE)
-                    } catch (rollback: Exception) {
-                        failure.addSuppressed(rollback)
-                        throw IllegalStateException("Rollback failed; original data retained at " + old, failure)
-                    }
+                    Files.move(target, old, StandardCopyOption.ATOMIC_MOVE)
+                    recovery = old
+                    checkpoint(RestoreCheckpoint.ORIGINAL_MOVED)
+                }
+                Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE)
+                checkpoint(RestoreCheckpoint.ACTIVATED)
+                journal.finish()
+            } catch (failure: Exception) {
+                try { journal.recover() }
+                catch (rollback: Exception) {
+                    failure.addSuppressed(rollback)
+                    throw IllegalStateException("Recovery pending at " + journal.path, failure)
                 }
                 throw failure
             }
