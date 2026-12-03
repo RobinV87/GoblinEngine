@@ -1,4 +1,4 @@
-name: Foundation CI
+name: Engine CI
 on:
   push:
     branches: [main]
@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: gradle/actions/wrapper-validation@v4
@@ -17,13 +17,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
       - name: Build and test
-        run: ./gradlew --no-daemon clean build
+        run: ./gradlew --no-daemon clean :build :android:assembleDebug :android:testDebugUnitTest :android:lintDebug
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-reports
-          path: build/reports/tests/
+          path: |
+            build/reports/tests/
+            android/build/reports/
           if-no-files-found: ignore
