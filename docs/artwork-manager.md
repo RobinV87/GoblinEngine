@@ -1,0 +1,3 @@
+# Artwork manager 0.3.1
+
+Persistent deterministic source-to-file mapping uses existing remote SHA256 filenames. One owner per private directory. Cache hits bypass network checks and fetch. Missing files use caller-supplied connectivity and atomic validated fetch callbacks, at most two concurrent fetches by default. Same-source requests coalesce; failure cooldown is in memory and resets on process restart. Blocking API must run on IO dispatcher. No autonomous reconnect worker or persistent retry queue; caller schedules requests. Existing files are trusted nonempty private files; explicit repair is caller-owned. No automatic eviction. Tests cover restart, offline, cooldown and concurrent hits.
