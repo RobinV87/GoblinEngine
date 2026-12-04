@@ -1,0 +1,45 @@
+name: Private BookGoblin device pilot
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: RobinV87/BookGoblin
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          cache-disabled: true
+      - name: Build isolated APK
+        env:
+          GOBLINENGINE_USER: ${{ github.actor }}
+          GOBLINENGINE_TOKEN: ${{ github.token }}
+        run: |
+          ./gradlew --no-daemon -PgoblinEnginePilot=true -PgoblinIsolatedPilot=true :app:assembleDebug
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+          "$AAPT" dump badging "$APK" > badging.txt
+          grep -q "^package: name='com.bookgoblin.enginepilot'" badging.txt
+          grep -q "^application-label:'BookGoblin Engine Pilot'" badging.txt
+          mkdir -p pilot
+          cp "$APK" pilot/BookGoblin-Engine-Pilot.apk
+          git rev-parse HEAD > pilot/source-commit.txt
+          (cd pilot && sha256sum BookGoblin-Engine-Pilot.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BookGoblin-Engine-Pilot
+          path: pilot/
+          retention-days: 7
+          if-no-files-found: error
