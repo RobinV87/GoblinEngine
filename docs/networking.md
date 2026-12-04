@@ -12,3 +12,6 @@ Timeouts apply to individual socket operations, not a total request deadline. Pl
 - Provider chain: app-owned fallback and result semantics.
 - Android connectivity and diagnostics adapters.
 - BookGoblin pilot integration and device acceptance; then publish 0.3.2.
+
+## 2. Request scheduler
+Use one RequestScheduler per app process, with a fixed transport configuration per provider identifier. Calls block on IO workers. Each provider has one active request and a minimum interval measured from completion; global concurrency and distinct pending keys are bounded. Exact provider/URL duplicates share a pending future, not a persistent cache. Successful byte arrays are copied for each caller. Busy and Interrupted are explicit outcomes. No cross-process rate limit, total deadline, bound on duplicate waiting callers, automatic retries or redirect-level scheduling. A waiting caller's interruption does not cancel the owner; owner interruption can fail shared work. Tests cover spacing, capacity and cleanup; dedicated concurrent deduplication and global-limit tests remain pending.
