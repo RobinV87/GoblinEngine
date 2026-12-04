@@ -25,11 +25,14 @@ jobs:
       - run: ./gradlew --no-daemon :test :android:testDebugUnitTest :publishCorePublicationToBundleRepository :android:publishReleasePublicationToBundleRepository
       - name: Check packaged coordinates
         run: |
-          test -f build/maven-repository/com/goblinengine/goblinengine-core/0.3.0/goblinengine-core-0.3.0.jar
-          test -f build/maven-repository/com/goblinengine/goblinengine-android/0.3.0/goblinengine-android-0.3.0.aar
-          grep -q goblinengine-core build/maven-repository/com/goblinengine/goblinengine-android/0.3.0/goblinengine-android-0.3.0.pom
+          VERSION=$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' build.gradle.kts)
+          test -n "$VERSION"
+          echo "ENGINE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          test -f build/maven-repository/com/goblinengine/goblinengine-core/${VERSION}/goblinengine-core-${VERSION}.jar
+          test -f build/maven-repository/com/goblinengine/goblinengine-android/${VERSION}/goblinengine-android-${VERSION}.aar
+          grep -q goblinengine-core build/maven-repository/com/goblinengine/goblinengine-android/${VERSION}/goblinengine-android-${VERSION}.pom
       - uses: actions/upload-artifact@v4
         with:
-          name: goblinengine-maven-0.3.0
+          name: goblinengine-maven-${{ env.ENGINE_VERSION }}
           path: build/maven-repository/
           if-no-files-found: error
