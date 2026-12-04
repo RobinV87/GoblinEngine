@@ -18,11 +18,14 @@ sealed interface ScheduledResult {
 class RequestScheduler(
     providers: Map<String, ProviderSchedule>,
     parallelism: Int = 2,
-    private val maxPending: Int = 32
+    private val maxPending: Int = 32,
+    private val retryPolicy: RetryPolicy = RetryPolicy()
 ) {
     private class Lane(val policy: ProviderSchedule) {
         val permit = Semaphore(1, true)
         var lastFinished: Long? = null
+        var cooldownUntil: Long? = null
+        var cooldownStatus: Int = 429
     }
     private data class Key(val provider: String, val url: String)
     private val lanes = providers.mapValues { Lane(it.value) }
@@ -59,12 +62,32 @@ class RequestScheduler(
                             val remaining = TimeUnit.MILLISECONDS.toNanos(lane.policy.minimumIntervalMillis) - (System.nanoTime() - it)
                             if (remaining > 0) TimeUnit.NANOSECONDS.sleep(remaining)
                         }
-                        global.acquire()
-                        try {
-                            future.complete(request())
-                        } finally {
-                            lane.lastFinished = System.nanoTime()
-                            global.release()
+                        var attempt = 1
+                        while (true) {
+                            val remaining = lane.cooldownUntil?.let { it - System.nanoTime() } ?: 0L
+                            if (remaining > 0) {
+                                future.complete(HttpResult.Status(lane.cooldownStatus, ((remaining + 999999999L) / 1000000000L).toString()))
+                                break
+                            }
+                            global.acquire()
+                            val result = try { request() } finally {
+                                lane.lastFinished = System.nanoTime()
+                                global.release()
+                            }
+                            val delay = retryPolicy.delayMillis(result, attempt)
+                            if (result is HttpResult.Status && result.code in setOf(429, 503)) {
+                                val cooldown = retryPolicy.cooldownMillis(result)
+                                lane.cooldownStatus = result.code
+                                lane.cooldownUntil = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(cooldown)
+                                future.complete(result)
+                                break
+                            }
+                            if (delay == null) {
+                                future.complete(result)
+                                break
+                            }
+                            Thread.sleep(maxOf(delay, lane.policy.minimumIntervalMillis))
+                            attempt++
                         }
                     } finally { lane.permit.release() }
                 } catch (e: Throwable) {
