@@ -27,3 +27,6 @@ ProviderChain checks fresh cache across ordered providers first, then tries sche
 
 ## 6. Android adapter
 GoblinNetwork wires one app-process scheduler, configured transports, provider chain and disposable cache under cacheDir/goblin-metadata. Manifest declares normal INTERNET and ACCESS_NETWORK_STATE permissions. Connectivity distinguishes offline, unvalidated, validated and unknown; unvalidated/unknown permit an attempted request. Lookup results provide origin and sanitized provider attempts for app UI; no telemetry or persistent diagnostic logs. Default TTL one day. Keep one instance per app process; use IO workers. No background connectivity listener, automatic reconnect queue or active cancellation. Android instrumentation exercises adapter construction and rejected HTTP destination without external network access. Real-device/provider tests pending.
+
+## 7. Pilot release candidate
+Version 0.3.2 packages the networking APIs for authenticated distribution. Publish from main after CI passes. BookGoblin integration and physical-device acceptance remain separate gates; this version bump does not certify either. Test repeated searches, offline cache, provider failures, ISBN lookup, locale-specific cache keys and unchanged library data before production adoption.
