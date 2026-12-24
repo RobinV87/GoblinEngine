@@ -1,0 +1,226 @@
+package com.goblinengine.android.sync
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.text.InputType
+import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.goblinengine.sync.SnapshotEnvelope
+import com.goblinengine.sync.VaultArchiveEntry
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.common.api.Scope
+import java.text.DateFormat
+import java.util.Date
+import java.util.concurrent.ExecutorService
+
+/** Remains inside SyncSettingsActivity so consumer recovery fences continue
+ * to recognise the only permitted recovery screen. No saved tokens or keys. */
+internal class DriveVaultUi(
+    private val activity: Activity,
+    private val sync: GoblinSync,
+    private val executor: ExecutorService,
+    private val onClosed: () -> Unit,
+) {
+    companion object {
+        const val REQUEST = 7134
+        const val SCOPE = "https://www.googleapis.com/auth/drive.file"
+    }
+
+    private var active = false
+    private var dialog: AlertDialog? = null
+    private var provider: DriveArchiveStore? = null
+    private var account = ""
+
+    private fun alive() = active && !activity.isFinishing && !activity.isDestroyed
+
+    fun open() {
+        if (active) return
+        active = true
+        if (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(activity) != 0) {
+            fail("Google Play services are unavailable. The self-hosted vault still works.")
+            return
+        }
+        try {
+            val request = AuthorizationRequest.builder()
+                .setRequestedScopes(listOf(Scope(SCOPE))).build()
+            Identity.getAuthorizationClient(activity).authorize(request)
+                .addOnSuccessListener(activity) { result ->
+                    if (!alive()) return@addOnSuccessListener
+                    if (result.hasResolution()) {
+                        try {
+                            activity.startIntentSenderForResult(
+                                requireNotNull(result.pendingIntent).intentSender,
+                                REQUEST, null, 0, 0, 0)
+                        } catch (_: Exception) { fail("Could not open Google authorization.") }
+                    } else authorised(result)
+                }.addOnFailureListener(activity) {
+                    fail("Google Drive authorization failed. Check the app's registered OAuth package and signing certificate.")
+                }
+        } catch (_: Exception) { fail("Google Drive authorization is unavailable.") }
+    }
+
+    fun onResult(resultCode: Int, data: Intent?) {
+        if (!alive()) return
+        if (resultCode != Activity.RESULT_OK || data == null) { close(); return }
+        try {
+            authorised(Identity.getAuthorizationClient(activity).getAuthorizationResultFromIntent(data))
+        } catch (_: Exception) { fail("Google Drive authorization was not completed.") }
+    }
+
+    private fun authorised(result: AuthorizationResult) {
+        try {
+            require(result.grantedScopes.contains(SCOPE))
+            val store = DriveArchiveStore(requireNotNull(result.accessToken))
+            provider = store
+            work("Checking Google Drive…", {
+                store.accountLabel() to sync.listArchives(store)
+            }) { (label, entries) ->
+                account = label
+                menu(entries)
+            }
+        } catch (_: Exception) { fail("Google did not grant the required file access.") }
+    }
+
+    private fun show(builder: AlertDialog.Builder) {
+        if (!alive()) return
+        dialog?.dismiss()
+        dialog = builder.create().also { d ->
+            d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            d.show()
+            d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    private fun <T> work(message: String, action: () -> T, success: (T) -> Unit) {
+        if (!alive()) return
+        show(AlertDialog.Builder(activity).setTitle("Google Drive vault").setMessage(message).setCancelable(false))
+        executor.execute {
+            val result = runCatching { action() }
+            activity.runOnUiThread {
+                if (!alive()) return@runOnUiThread
+                dialog?.dismiss()
+                result.fold(success) { e ->
+                    fail(when {
+                        e is DriveHttpError && e.status == 401 -> "Google authorization expired. Reopen Drive vault to authorize again."
+                        e is DriveHttpError && e.status == 403 -> "Google Drive refused access or the account has insufficient storage."
+                        e is javax.crypto.AEADBadTagException -> "Wrong recovery key or altered archive. No unauthenticated data was restored."
+                        e is java.io.IOException -> "Connection interrupted. Refresh the archive list before retrying; an upload may have completed."
+                        else -> "Operation stopped. Check the archive, recovery key and app compatibility. Refresh before retrying."
+                    })
+                }
+            }
+        }
+    }
+
+    private fun menu(entries: List<VaultArchiveEntry>) {
+        show(AlertDialog.Builder(activity).setTitle("Google Drive vault")
+            .setMessage("Account: $account\n\n${entries.size} encrypted archives. Manual backups only. Each backup creates a new file; no automatic deletion or replacement.")
+            .setPositiveButton("Back up") { _, _ -> keyDialog(null) }
+            .setNeutralButton("Recover") { _, _ -> choose(entries) }
+            .setNegativeButton("Close") { _, _ -> close() }
+            .setOnCancelListener { close() })
+    }
+
+    private fun choose(entries: List<VaultArchiveEntry>) {
+        if (entries.isEmpty()) {
+            show(AlertDialog.Builder(activity).setTitle("No accessible archives")
+                .setMessage("No snapshots for this app were found. Check that you authorized the same Google account and OAuth project used for backup.")
+                .setPositiveButton("Back") { _, _ -> menu(entries) }.setOnCancelListener { close() })
+            return
+        }
+        val labels = entries.map {
+            DateFormat.getDateTimeInstance().format(Date(it.createdMillis)) + " · " +
+                String.format(java.util.Locale.US, "%.2f MiB", it.encryptedBytes / 1048576.0) + "\n" + it.archiveId.take(8)
+        }.toTypedArray()
+        show(AlertDialog.Builder(activity).setTitle("Select exact archive")
+            .setItems(labels) { _, i -> keyDialog(entries[i]) }
+            .setNegativeButton("Back") { _, _ -> menu(entries) }.setOnCancelListener { close() })
+    }
+
+    private fun keyDialog(entry: VaultArchiveEntry?) {
+        val store = provider ?: return close()
+        val fields = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 8, 32, 8) }
+        fun secret(hintText: String) = EditText(activity).apply {
+            hint = hintText; contentDescription = hintText; setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            fields.addView(this)
+        }
+        val key = secret("43-character recovery key")
+        val confirm = if (entry == null) secret("Confirm recovery key") else null
+        if (entry == null) fields.addView(TextView(activity).apply {
+            text = "Keep the key offline. Google cannot recover it for you."
+        })
+        val builder = AlertDialog.Builder(activity)
+            .setTitle(if (entry == null) "Encrypt a new archive" else "Recover selected archive?")
+            .setMessage(if (entry == null) "Account: $account. Use your existing recovery key, or generate a new one and record it offline. Each backup is independently encrypted."
+                else "Account: $account\nArchive: ${entry.archiveId}\nThe app will validate and merge the selected snapshot, or reject it. This is not an automatic overwrite.")
+            .setView(fields).setPositiveButton(if (entry == null) "Upload" else "Recover", null)
+            .setNegativeButton("Cancel") { _, _ -> close() }.setOnCancelListener { close() }
+        if (entry == null) builder.setNeutralButton("Generate key", null)
+        show(builder)
+        val current = dialog ?: return
+        if (entry == null) current.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val generated = SnapshotEnvelope.generateRecoveryKey()
+            key.setText(generated)
+            confirm?.setText("")
+            // The field stays on this secure screen, not clipboard or saved state.
+            key.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            key.setTextIsSelectable(true)
+            key.error = "Record this key offline, then enter it again below."
+        }
+        current.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val value = key.text.toString().trim()
+            val valid = runCatching { SnapshotEnvelope.decodeRecoveryKey(value).fill(0) }.isSuccess
+            if (!valid || confirm != null && confirm.text.toString().trim() != value) {
+                key.error = "Enter a valid recovery key and confirm it for backup."
+                return@setOnClickListener
+            }
+            key.text.clear(); confirm?.text?.clear()
+            if (entry == null) work("Encrypting and uploading snapshot…", {
+                sync.backupArchive(value, store)
+            }) { uploaded -> completed("Encrypted backup saved. Archive: ${uploaded.archiveId}") }
+            else work("Authenticating and recovering selected snapshot…", {
+                sync.recoverArchive(value, entry, store)
+            }) { completed("Recovery completed. Reopen the app to reload its data.") }
+        }
+    }
+
+    private fun completed(message: String) {
+        show(AlertDialog.Builder(activity).setTitle("Google Drive vault").setMessage(message)
+            .setPositiveButton("Done") { _, _ -> close() }.setOnCancelListener { close() })
+    }
+
+    private fun fail(message: String) {
+        if (!alive()) return
+        show(AlertDialog.Builder(activity).setTitle("Google Drive vault").setMessage(message)
+            .setPositiveButton("Close") { _, _ -> close() }.setOnCancelListener { close() })
+    }
+
+    fun close() {
+        active = false
+        provider = null
+        account = ""
+        dialog?.dismiss()
+        dialog = null
+        if (!activity.isDestroyed && !activity.isFinishing) onClosed()
+    }
+
+    fun destroy() {
+        active = false
+        provider = null
+        account = ""
+        dialog?.dismiss()
+        dialog = null
+    }
+}
