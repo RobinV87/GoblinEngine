@@ -64,6 +64,8 @@ Build a reusable local-first engine for Goblin apps. Users own their data, can e
 
 ## Scope boundaries
 
-GoblinSync S1 is merged. S2 adds opt-in Android backup scheduling, protected credentials, revision-aware recovery and a shared settings activity; app integration and device acceptance remain pending. Incremental assets and ecosystem-wide device recovery are future milestones, not release commitments. See [GoblinSync](docs/goblinsync.md). Each app owns its domain schema; the engine owns reusable infrastructure. Never sacrifice recoverability for convenience.
+GoblinSync S1–S2 provide encrypted self-hosted snapshots and Android scheduling. S3 app adapters are developed in BookGoblin and GoblinReader. S4A/B adds a provider-neutral archive contract and experimental foreground Google Drive recovery; OAuth setup, consumer upgrades and real-device validation are pending. Scheduled Drive uploads, replication, local folders and WebDAV are separate future milestones. Incremental assets and ecosystem-wide device recovery are future milestones, not release commitments. See [GoblinSync](docs/goblinsync.md). Each app owns its domain schema; the engine owns reusable infrastructure. Never sacrifice recoverability for convenience.
 
 Version labels are proposed milestones, not release dates. Checked foundation items indicate completed setup; build verification is tracked separately. See [foundation PR #1](https://github.com/RobinV87/GoblinEngine/pull/1).
+
+See [Google Drive archive pilot](docs/goblinsync-drive.md) for developer setup and acceptance.
