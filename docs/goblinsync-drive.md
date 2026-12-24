@@ -1,5 +1,14 @@
 # GoblinSync S4A/B — Google Drive archive pilot
 
+## Alpha.4 — Standard vault (no recovery key)
+
+Standard Drive backups are now the primary action after Google authorization. Confirm the account and disclosure, then upload or select a standard archive and confirm recovery without entering any code. Standard files contain the portable snapshot in plaintext after a 32-byte SHA-256 checksum bound to app ID and archive UUID. Google and anyone with file access can read the contents (including private notes/history); do not share these files. The checksum detects accidental damage and identity mixups, not malicious edits by someone with write access. App schema validation, safe merge and local recovery safeguards still apply. Drive uses HTTPS and its own storage encryption/access controls.
+
+Optional encrypted backups remain under More → Create encrypted backup. Older encrypted files retain their exact format and require their original recovery key. Recovery lists label each format; standard mode is never a fallback for failed encrypted recovery. No files are rewritten or converted. Existing self-hosted vaults remain encrypted with unchanged credentials and schedules. The same OAuth project, package registrations and drive.file scope work for alpha.4; no new Google configuration is necessary. Upgrade consumers to 0.4.0-alpha.4 after publication. Manual foreground operations only; Google may require renewed authorization. No automatic scheduling, destructive overwrite, retention cleanup or full publication-file sync.
+
+The alpha.3 pilot description below describes the original encrypted mode; alpha.4 extends rather than replaces it.
+
+
 This release adds an optional Google Drive archive provider alongside the existing self-hosted revision-based vault. It does not replace the server or change its checkpoint, credentials, schedule, or protocol. The new ArchiveStore interface is intentionally separate from SyncTransport: Drive does not implement the server's atomic compare-and-swap revision contract.
 
 ## Developer setup (one Google Cloud project)
