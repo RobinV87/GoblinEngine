@@ -133,6 +133,15 @@ internal class SyncSettingsStore(context: Context, app: String) {
             val out = file.startWrite()
             try { out.write(blob); out.fd.sync(); file.finishWrite(out) }
             catch (e: Exception) { file.failWrite(out); throw e }
+            // AtomicFile can log a failed rename rather than throw. Verify the
+            // committed record so an upload is never reported as checkpointed
+            // when the write actually failed.
+            val written = load() ?: error("Sync settings were not persisted")
+            check(written.endpoint == value.endpoint && written.token == value.token &&
+                written.recoveryKey == value.recoveryKey && written.options == value.options &&
+                written.checkpoint == value.checkpoint && written.phase == value.phase &&
+                written.remoteRevision == value.remoteRevision && written.lastSuccessMillis == value.lastSuccessMillis &&
+                written.message == value.message) { "Sync settings were not persisted" }
         } finally { plain.fill(0) }
     }
 
