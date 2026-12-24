@@ -10,6 +10,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.goblinengine.sync.ArchiveProtection
 import com.goblinengine.sync.SnapshotEnvelope
 import com.goblinengine.sync.VaultArchiveEntry
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
@@ -113,7 +114,7 @@ internal class DriveVaultUi(
                         e is DriveHttpError && e.status == 403 -> "Google Drive refused access or the account has insufficient storage."
                         e is javax.crypto.AEADBadTagException -> "Wrong recovery key or altered archive. No unauthenticated data was restored."
                         e is java.io.IOException -> "Connection interrupted. Refresh the archive list before retrying; an upload may have completed."
-                        else -> "Operation stopped. Check the archive, recovery key and app compatibility. Refresh before retrying."
+                        else -> "Operation stopped. Check the archive and app compatibility. Encrypted archives also require the correct recovery key. Refresh before retrying."
                     })
                 }
             }
@@ -122,11 +123,42 @@ internal class DriveVaultUi(
 
     private fun menu(entries: List<VaultArchiveEntry>) {
         show(AlertDialog.Builder(activity).setTitle("Google Drive vault")
-            .setMessage("Account: $account\n\n${entries.size} encrypted archives. Manual backups only. Each backup creates a new file; no automatic deletion or replacement.")
-            .setPositiveButton("Back up") { _, _ -> keyDialog(null) }
-            .setNeutralButton("Recover") { _, _ -> choose(entries) }
+            .setMessage("Account: $account\n\n${entries.size} backups. Standard backups need no recovery key. Google and anyone with access to the file can read their contents. Encrypted backups remain optional. Each backup creates a new file.")
+            .setPositiveButton("Back up") { _, _ -> standardBackup(entries) }
+            .setNeutralButton("More") { _, _ -> options(entries) }
             .setNegativeButton("Close") { _, _ -> close() }
             .setOnCancelListener { close() })
+    }
+
+    private fun options(entries: List<VaultArchiveEntry>) {
+        show(AlertDialog.Builder(activity).setTitle("Vault actions")
+            .setItems(arrayOf("Recover a backup", "Create encrypted backup")) { _, which ->
+                if (which == 0) choose(entries) else keyDialog(null)
+            }.setNegativeButton("Back") { _, _ -> menu(entries) }.setOnCancelListener { close() })
+    }
+
+    private fun standardBackup(entries: List<VaultArchiveEntry>) {
+        val store = provider ?: return close()
+        // Explicit disclosure before the first or any subsequent standard upload.
+        // Never silently downgrade an existing encrypted archive.
+        show(AlertDialog.Builder(activity).setTitle("Back up to Google Drive?")
+            .setMessage("Account: $account\n\nNo recovery key needed. The backup may contain your reading history, annotations, notes and library data. Google Drive protects the file with its own access controls, but GoblinSync will not encrypt its contents.")
+            .setPositiveButton("Back up") { _, _ ->
+                work("Uploading backup…", { sync.backupStandardArchive(store) }) { uploaded ->
+                    completed("Backup saved. No recovery key needed. Archive: ${uploaded.archiveId}")
+                }
+            }.setNegativeButton("Cancel") { _, _ -> menu(entries) }.setOnCancelListener { menu(entries) })
+    }
+
+    private fun standardRecovery(entry: VaultArchiveEntry, entries: List<VaultArchiveEntry>) {
+        val store = provider ?: return close()
+        show(AlertDialog.Builder(activity).setTitle("Recover selected backup?")
+            .setMessage("Account: $account\nArchive: ${entry.archiveId}\n\nStandard backup, no key needed. The app will check integrity and validate and merge the selected snapshot, or reject it. Existing data will not be silently overwritten.")
+            .setPositiveButton("Recover") { _, _ ->
+                work("Checking and recovering backup…", { sync.recoverStandardArchive(entry, store) }) {
+                    completed("Recovery completed. Reopen the app to reload its data.")
+                }
+            }.setNegativeButton("Cancel") { _, _ -> choose(entries) }.setOnCancelListener { choose(entries) })
     }
 
     private fun choose(entries: List<VaultArchiveEntry>) {
@@ -138,10 +170,14 @@ internal class DriveVaultUi(
         }
         val labels = entries.map {
             DateFormat.getDateTimeInstance().format(Date(it.createdMillis)) + " · " +
-                String.format(java.util.Locale.US, "%.2f MiB", it.encryptedBytes / 1048576.0) + "\n" + it.archiveId.take(8)
+                String.format(java.util.Locale.US, "%.2f MiB", it.encryptedBytes / 1048576.0) + "\n" +
+                (if (it.protection == ArchiveProtection.ENCRYPTED) "Encrypted · key required" else "Standard · no key") + " · " + it.archiveId.take(8)
         }.toTypedArray()
         show(AlertDialog.Builder(activity).setTitle("Select exact archive")
-            .setItems(labels) { _, i -> keyDialog(entries[i]) }
+            .setItems(labels) { _, i ->
+                val entry = entries[i]
+                if (entry.protection == ArchiveProtection.STANDARD) standardRecovery(entry, entries) else keyDialog(entry)
+            }
             .setNegativeButton("Back") { _, _ -> menu(entries) }.setOnCancelListener { close() })
     }
 
