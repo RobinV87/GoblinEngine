@@ -17,3 +17,7 @@ Build with JDK 17 and Gradle 8.12.1: `gradle test`. No wrapper yet.
 5. FitGoblin and GearGoblin adapters; optional shared Compose design system.
 
 Portable exports should use documented standard formats (JSON metadata, SQLite snapshots where appropriate, Markdown and separate assets). No proprietary encryption or automatic destructive migration. Backups may contain sensitive data; never upload them by default.
+
+## GoblinSync (experimental)
+
+Optional encrypted snapshot synchronisation and self-hosted recovery. See [deployment and protocol](docs/goblinsync.md). No app integration or automatic sync is enabled by adding this module.

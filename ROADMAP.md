@@ -64,6 +64,6 @@ Build a reusable local-first engine for Goblin apps. Users own their data, can e
 
 ## Scope boundaries
 
-Optional sync, encryption and cross-platform clients are future proposals, not release commitments. Each app owns its domain schema; the engine owns reusable infrastructure. Never sacrifice recoverability for convenience.
+GoblinSync S1 is an experimental optional sync module. Automatic app/device sync, incremental assets and Android recovery are future milestones, not release commitments. See [GoblinSync](docs/goblinsync.md). Each app owns its domain schema; the engine owns reusable infrastructure. Never sacrifice recoverability for convenience.
 
 Version labels are proposed milestones, not release dates. Checked foundation items indicate completed setup; build verification is tracked separately. See [foundation PR #1](https://github.com/RobinV87/GoblinEngine/pull/1).
