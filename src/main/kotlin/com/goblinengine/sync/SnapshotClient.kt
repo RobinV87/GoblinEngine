@@ -43,7 +43,7 @@ class SnapshotClient(endpoint: String, private val token: String) : SyncTranspor
             c.requestMethod = "HEAD"
             return when (val status = c.responseCode) {
                 200 -> revision(c).also { require(it > 0) }
-                404 -> 0
+                404 -> revision(c).also { require(it == 0L) }
                 else -> throw SyncHttpError(status)
             }
         } finally { c.disconnect() }
