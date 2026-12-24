@@ -26,6 +26,26 @@ class SyncTest(unittest.TestCase):
         self.thread.join()
         self.temp.cleanup()
 
+    def test_head_revision_probe(self):
+        import urllib.request
+        import urllib.error
+        url = self.endpoint + "/v1/apps/bookgoblin/snapshots/latest"
+        request = urllib.request.Request(url, method="HEAD", headers={"Authorization": "Bearer " + self.token})
+        with self.assertRaises(urllib.error.HTTPError) as missing:
+            urllib.request.urlopen(request, timeout=5)
+        self.assertEqual(missing.exception.code, 404)
+        self.assertEqual(missing.exception.headers["X-Goblin-Revision"], "0")
+        missing.exception.close()
+        self.client.push("bookgoblin", 0, self.key, b"notes")
+        with urllib.request.urlopen(request, timeout=5) as response:
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers["X-Goblin-Revision"], "1")
+            self.assertEqual(response.read(), b"")
+        with self.assertRaises(urllib.error.HTTPError) as unauthorized:
+            urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=5)
+        self.assertEqual(unauthorized.exception.code, 401)
+        unauthorized.exception.close()
+
     def test_device_loss_and_conflict(self):
         self.assertEqual(self.client.push("bookgoblin", 0, self.key, b"notes"), 1)
         self.assertEqual(self.client.push("bookgoblin", 1, self.key, b"more notes"), 2)

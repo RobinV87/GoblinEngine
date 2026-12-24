@@ -56,6 +56,10 @@ class Vault:
             db.execute("INSERT INTO snapshots(app,revision,envelope) VALUES(?,?,?)", (app, revision, envelope))
             return 201, revision
 
+    def latest_revision(self, app):
+        with self.connect() as db:
+            return db.execute("SELECT COALESCE(MAX(revision),0) FROM snapshots WHERE app=?", (app,)).fetchone()[0]
+
     def apps(self):
         with self.connect() as db:
             return [{"app": a, "revision": r} for a, r in db.execute(
@@ -110,6 +114,19 @@ def handler(vault, token):
                 self.json_reply(401, {"error":"unauthorized"})
                 return False
             return True
+
+        def do_HEAD(self):
+            if not self.authorized():
+                return
+            match = ROUTE.fullmatch(self.path)
+            if not match or match.group(2) != "latest":
+                self.reply(404)
+                return
+            try:
+                revision = vault.latest_revision(match.group(1))
+                self.reply(200 if revision else 404, revision=revision)
+            except sqlite3.Error:
+                self.reply(503)
 
         def do_GET(self):
             if not self.authorized():

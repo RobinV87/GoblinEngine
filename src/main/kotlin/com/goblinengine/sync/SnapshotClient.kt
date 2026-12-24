@@ -11,7 +11,7 @@ data class RemoteSnapshot(val revision: Long, val plaintext: ByteArray)
 /** Blocking transport; Android callers must invoke on a worker thread.
  * HTTPS is mandatory except for local loopback development/SSH tunnels.
  * Never send the recovery key or auto-accept a conflicting remote snapshot. */
-class SnapshotClient(endpoint: String, private val token: String) {
+class SnapshotClient(endpoint: String, private val token: String) : SyncTransport {
     private val base = URI(endpoint)
     init {
         require(base.isAbsolute && base.host != null && base.userInfo == null &&
@@ -37,7 +37,19 @@ class SnapshotClient(endpoint: String, private val token: String) {
         connection.getHeaderField("X-Goblin-Revision")?.toLongOrNull()?.takeIf { it >= 0 }
             ?: error("Missing or invalid server revision")
 
-    fun push(app: String, expectedParent: Long, recoveryKey: ByteArray, snapshot: ByteArray): Long {
+    override fun latestRevision(app: String): Long {
+        val c = connection(app, "/latest")
+        try {
+            c.requestMethod = "HEAD"
+            return when (val status = c.responseCode) {
+                200 -> revision(c).also { require(it > 0) }
+                404 -> revision(c).also { require(it == 0L) }
+                else -> throw SyncHttpError(status)
+            }
+        } finally { c.disconnect() }
+    }
+
+    override fun push(app: String, expectedParent: Long, recoveryKey: ByteArray, snapshot: ByteArray): Long {
         val encrypted = SnapshotEnvelope.encrypt(app, expectedParent, recoveryKey, snapshot)
         val c = connection(app)
         try {
@@ -58,8 +70,8 @@ class SnapshotClient(endpoint: String, private val token: String) {
     /** Return authenticated bytes only. App adapters must validate their backup
      * schema and merge/restore explicitly. A remembered minimum revision detects
      * obvious rollback to older snapshots when requesting latest. */
-    fun pull(app: String, recoveryKey: ByteArray, requestedRevision: Long? = null,
-             minimumLatestRevision: Long = 0): RemoteSnapshot {
+    override fun pull(app: String, recoveryKey: ByteArray, requestedRevision: Long?,
+             minimumLatestRevision: Long): RemoteSnapshot {
         require(requestedRevision == null || requestedRevision > 0)
         require(minimumLatestRevision >= 0)
         val c = connection(app, "/" + (requestedRevision?.toString() ?: "latest"))

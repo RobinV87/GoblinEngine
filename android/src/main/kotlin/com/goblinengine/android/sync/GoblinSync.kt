@@ -1,0 +1,173 @@
+package com.goblinengine.android.sync
+
+import android.content.Context
+import android.content.Intent
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
+import androidx.work.PeriodicWorkRequest
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import com.goblinengine.sync.SnapshotClient
+import com.goblinengine.sync.SnapshotEnvelope
+import com.goblinengine.sync.SyncAdapter
+import com.goblinengine.sync.SyncCoordinator
+import com.goblinengine.sync.SyncHttpError
+import com.goblinengine.sync.SyncOutcome
+import com.goblinengine.sync.SyncPhase
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/** Implement on the consumer Application. WorkManager can start a fresh process
+ * without any activity; the adapter must work there and coordinate DB snapshots
+ * with the app's normal writes. Use only one process for sync operations. */
+interface GoblinSyncHost {
+    val syncAppId: String
+    fun syncAdapter(): SyncAdapter
+}
+
+class GoblinSync(context: Context) {
+    private val context = context.applicationContext
+    private val host = this.context as? GoblinSyncHost
+        ?: error("Application must implement GoblinSyncHost")
+    private val app = host.syncAppId.also(SnapshotEnvelope::validateApp)
+    private val store = SyncSettingsStore(this.context, app)
+    private val periodicName = "goblinsync.periodic.$app"
+    private val launchName = "goblinsync.launch.$app"
+
+    // All operations are serialized within the app process, including manual
+    // recovery and changes to connection settings. Do not call on the UI thread.
+    companion object {
+        private val lock = Any()
+        fun settingsIntent(context: Context) = Intent(context, SyncSettingsActivity::class.java)
+    }
+
+    fun status(): AndroidSyncStatus = synchronized(lock) {
+        store.load()?.status() ?: AndroidSyncStatus()
+    }
+
+    fun connect(endpoint: String, token: String, recoveryKey: String): AndroidSyncStatus = synchronized(lock) {
+        check(store.load() == null) { "Disconnect before changing vault" }
+        val client = SnapshotClient(endpoint.trim(), token.trim())
+        val key = SnapshotEnvelope.decodeRecoveryKey(recoveryKey.trim())
+        try {
+            val remote = client.latestRevision(app)
+            // Authenticate an existing snapshot before trusting this key.
+            if (remote > 0) client.pull(app, key, remote)
+            val settings = VaultSettings(endpoint.trim(), token.trim(), recoveryKey.trim(),
+                phase = if (remote > 0) SyncPhase.REMOTE_CHANGED else SyncPhase.NEVER,
+                remoteRevision = remote)
+            store.save(settings)
+            schedule(settings.options)
+            settings.status()
+        } finally { key.fill(0) }
+    }
+
+    fun configure(options: SyncOptions): AndroidSyncStatus = synchronized(lock) {
+        val settings = requireSettings().withOptions(options)
+        store.save(settings)
+        schedule(options)
+        settings.status()
+    }
+
+    fun disconnect() = synchronized(lock) {
+        // Explicit local disconnection does not delete vault snapshots or app data.
+        WorkManager.getInstance(context).cancelUniqueWork(periodicName)
+        WorkManager.getInstance(context).cancelUniqueWork(launchName)
+        store.delete()
+    }
+
+    private fun constraints(options: SyncOptions) = Constraints.Builder()
+        .setRequiredNetworkType(if (options.unmeteredOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+        .setRequiresCharging(options.chargingOnly).build()
+
+    private fun schedule(options: SyncOptions) {
+        val manager = WorkManager.getInstance(context)
+        if (!options.automatic) {
+            manager.cancelUniqueWork(periodicName)
+            manager.cancelUniqueWork(launchName)
+            return
+        }
+        val request = PeriodicWorkRequest.Builder(SyncWorker::class.java, options.intervalHours.toLong(), TimeUnit.HOURS)
+            .setConstraints(constraints(options))
+            .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        manager.enqueueUniquePeriodicWork(periodicName, ExistingPeriodicWorkPolicy.UPDATE, request)
+        if (!options.onLaunch) manager.cancelUniqueWork(launchName)
+    }
+
+    /** Call on a worker thread from app startup. Never runs for an unconfigured
+     * app; the queued job contains no tokens, keys or backup bytes. */
+    fun enqueueOnLaunch() = synchronized(lock) {
+        val settings = store.load() ?: return@synchronized
+        if (!settings.options.automatic || !settings.options.onLaunch) return@synchronized
+        val request = OneTimeWorkRequest.Builder(SyncWorker::class.java)
+            .setConstraints(constraints(settings.options))
+            .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(launchName, ExistingWorkPolicy.KEEP, request)
+    }
+
+    private fun requireSettings() = store.load() ?: error("GoblinSync is not configured")
+
+    fun checkRemote(): AndroidSyncStatus = synchronized(lock) {
+        val settings = requireSettings()
+        try {
+            val revision = SnapshotClient(settings.endpoint, settings.token).latestRevision(app)
+            require(revision >= settings.checkpoint.revision) { "Server history regressed" }
+            val phase = if (revision > settings.checkpoint.revision) SyncPhase.REMOTE_CHANGED
+                else if (settings.phase == SyncPhase.REMOTE_CHANGED) SyncPhase.NEVER else settings.phase
+            settings.withState(settings.checkpoint, phase, revision, settings.lastSuccessMillis).also(store::save).status()
+        } catch (e: Exception) { recordFailure(settings, e) }
+    }
+
+    private fun recordFailure(settings: VaultSettings, e: Exception): AndroidSyncStatus {
+        val retryable = e is IOException || e is SyncHttpError && (e.status == 408 || e.status == 429 || e.status in 500..599 && e.status != 507)
+        val message = when {
+            e is SyncHttpError && e.status == 401 -> "Access token rejected. Check your server credentials."
+            e is SyncHttpError && e.status == 507 -> "Vault quota reached. No history was deleted."
+            e is SyncHttpError && e.status == 501 -> "Update the GoblinSync server to S2."
+            e is javax.crypto.AEADBadTagException -> "Snapshot authentication failed. Check your recovery key."
+            retryable -> "Connection or storage temporarily unavailable."
+            else -> "Sync stopped safely. Check the server and app backup compatibility."
+        }
+        val phase = if (retryable && !(e is SyncHttpError && e.status == 501)) SyncPhase.RETRY else SyncPhase.ERROR
+        return settings.withState(settings.checkpoint, phase, settings.remoteRevision,
+            settings.lastSuccessMillis, message).also(store::save).status()
+    }
+
+    private fun operate(background: Boolean, action: (VaultSettings, ByteArray, SyncAdapter, SnapshotClient) -> SyncOutcome): AndroidSyncStatus = synchronized(lock) {
+        val settings = store.load() ?: return@synchronized AndroidSyncStatus()
+        if (background && !settings.options.automatic) return@synchronized settings.status()
+        val key = SnapshotEnvelope.decodeRecoveryKey(settings.recoveryKey)
+        try {
+            val outcome = action(settings, key, host.syncAdapter(), SnapshotClient(settings.endpoint, settings.token))
+            val success = outcome.phase in setOf(SyncPhase.UP_TO_DATE, SyncPhase.BACKED_UP, SyncPhase.RECOVERED)
+            settings.withState(outcome.checkpoint, outcome.phase, outcome.remoteRevision,
+                if (success) System.currentTimeMillis() else settings.lastSuccessMillis).also(store::save).status()
+        } catch (e: Exception) { recordFailure(settings, e) }
+        finally { key.fill(0) }
+    }
+
+    /** Manual backup ignores scheduling constraints, but still rejects conflicts. */
+    fun backupNow(): AndroidSyncStatus = backup(false)
+    internal fun backup(background: Boolean) = operate(background) { settings, key, adapter, transport ->
+        SyncCoordinator.backup(app, key, settings.checkpoint, adapter, transport)
+    }
+
+    /** Only call after user approval of the exact latest revision. No Worker
+     * invokes this method. The app-specific adapter is responsible for safe merge. */
+    fun recover(approvedRevision: Long): AndroidSyncStatus = operate(false) { settings, key, adapter, transport ->
+        SyncCoordinator.recover(app, key, settings.checkpoint, approvedRevision, adapter, transport)
+    }
+}
+
+class SyncWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
+    override fun doWork(): Result = try {
+        val status = GoblinSync(applicationContext).backup(true)
+        if (status.phase == SyncPhase.RETRY && runAttemptCount < 4) Result.retry()
+        else if (status.phase == SyncPhase.ERROR || status.phase == SyncPhase.RETRY) Result.failure()
+        else Result.success()
+    } catch (_: Exception) { Result.failure() }
+}
