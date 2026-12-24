@@ -11,6 +11,9 @@ import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import com.goblinengine.sync.ArchiveStore
+import com.goblinengine.sync.ArchiveVault
+import com.goblinengine.sync.VaultArchiveEntry
 import com.goblinengine.sync.SnapshotClient
 import com.goblinengine.sync.SnapshotEnvelope
 import com.goblinengine.sync.SyncAdapter
@@ -147,6 +150,23 @@ class GoblinSync(context: Context) {
             settings.withState(outcome.checkpoint, outcome.phase, outcome.remoteRevision,
                 if (success) System.currentTimeMillis() else settings.lastSuccessMillis).also(store::save).status()
         } catch (e: Exception) { recordFailure(settings, e) }
+        finally { key.fill(0) }
+    }
+
+    // Drive and future archive providers have independent histories. Never
+    // change the server checkpoint or schedule a server job from these calls.
+    internal fun listArchives(provider: ArchiveStore): List<VaultArchiveEntry> =
+        synchronized(lock) { ArchiveVault.list(app, provider) }
+
+    internal fun backupArchive(recoveryKey: String, provider: ArchiveStore): VaultArchiveEntry = synchronized(lock) {
+        val key = SnapshotEnvelope.decodeRecoveryKey(recoveryKey)
+        try { ArchiveVault.backup(app, key, host.syncAdapter(), provider) }
+        finally { key.fill(0) }
+    }
+
+    internal fun recoverArchive(recoveryKey: String, entry: VaultArchiveEntry, provider: ArchiveStore) = synchronized(lock) {
+        val key = SnapshotEnvelope.decodeRecoveryKey(recoveryKey)
+        try { ArchiveVault.recover(app, key, entry, host.syncAdapter(), provider) }
         finally { key.fill(0) }
     }
 
