@@ -25,8 +25,11 @@ jobs:
       - run: ./gradlew --no-daemon :test :android:testDebugUnitTest :publishCorePublicationToBundleRepository :android:publishReleasePublicationToBundleRepository
       - name: Check packaged coordinates
         run: |
-          VERSION=$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' build.gradle.kts)
-          test -n "$VERSION"
+          VERSION=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' build.gradle.kts)
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::Unsupported engine version: $VERSION"
+            exit 1
+          fi
           echo "ENGINE_VERSION=$VERSION" >> "$GITHUB_ENV"
           test -f build/maven-repository/com/goblinengine/goblinengine-core/${VERSION}/goblinengine-core-${VERSION}.jar
           test -f build/maven-repository/com/goblinengine/goblinengine-android/${VERSION}/goblinengine-android-${VERSION}.aar
