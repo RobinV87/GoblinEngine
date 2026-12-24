@@ -2,6 +2,7 @@ package com.goblinengine.android.sync
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
 import android.view.WindowManager
@@ -23,6 +24,23 @@ class SyncSettingsActivity : Activity() {
     private lateinit var root: LinearLayout
     private var running = false
     private lateinit var sync: GoblinSync
+    private var drive: DriveVaultUi? = null
+
+    private fun openDrive() {
+        if (running) return
+        running = true
+        drive = DriveVaultUi(this, sync, executor) {
+            drive = null
+            running = false
+            runTask { sync.status() }
+        }.also { it.open() }
+    }
+
+    @Deprecated("Activity result callback for Google authorization")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == DriveVaultUi.REQUEST) drive?.onResult(resultCode, data)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,6 +89,7 @@ class SyncSettingsActivity : Activity() {
                     root.removeAllViews()
                     text("Could not complete the operation. Your local app data was not intentionally replaced.")
                     text("If the local key cannot be unlocked, disconnect and reconnect using your offline recovery key.")
+                    action("Google Drive vault (experimental)") { openDrive() }
                     action("Refresh") { runTask { sync.status() } }
                     action("Disconnect local vault") { confirmDisconnect() }
                 }
@@ -81,7 +100,10 @@ class SyncSettingsActivity : Activity() {
     private fun render(state: AndroidSyncStatus) {
         root.removeAllViews()
         text("GoblinSync", 26f)
-        text("Your server. Your data. Encrypted snapshots.")
+        text("Your storage. Your data. Encrypted snapshots.")
+        action("Google Drive vault (experimental)") { openDrive() }
+        text("Independent manual encrypted archives. No server required.")
+        text("Self-hosted vault", 20f)
         if (!state.configured) {
             text("Not connected. Automatic backups are disabled.")
             action("Connect to your vault") { connectDialog() }
@@ -188,6 +210,8 @@ class SyncSettingsActivity : Activity() {
 
     override fun onDestroy() {
         // Do not interrupt an in-flight app merge; it must finish or roll back.
+        drive?.destroy()
+        drive = null
         executor.shutdown()
         super.onDestroy()
     }
