@@ -147,7 +147,12 @@ class SyncSettingsActivity : Activity() {
             hint = label
             contentDescription = label
             setSingleLine()
-            inputType = InputType.TYPE_CLASS_TEXT or if (secret) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_VARIATION_URI
+            inputType = InputType.TYPE_CLASS_TEXT or (if (secret) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_VARIATION_URI)
+            if (secret) {
+                isSaveEnabled = false
+                importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+                imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            }
             fields.addView(this)
         }
         val endpoint = field("https://your-server", false)
@@ -170,8 +175,8 @@ class SyncSettingsActivity : Activity() {
                 runTask { sync.connect(url, access, key) }
             }
         }
-        dialog.show()
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.show()
     }
 
     private fun confirmDisconnect() {
