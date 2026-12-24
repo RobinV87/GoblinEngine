@@ -158,6 +158,14 @@ class GoblinSync(context: Context) {
     internal fun listArchives(provider: ArchiveStore): List<VaultArchiveEntry> =
         synchronized(lock) { ArchiveVault.list(app, provider) }
 
+    internal fun backupStandardArchive(provider: ArchiveStore): VaultArchiveEntry = synchronized(lock) {
+        ArchiveVault.backupStandard(app, host.syncAdapter(), provider)
+    }
+
+    internal fun recoverStandardArchive(entry: VaultArchiveEntry, provider: ArchiveStore) = synchronized(lock) {
+        ArchiveVault.recoverStandard(app, entry, host.syncAdapter(), provider)
+    }
+
     internal fun backupArchive(recoveryKey: String, provider: ArchiveStore): VaultArchiveEntry = synchronized(lock) {
         val key = SnapshotEnvelope.decodeRecoveryKey(recoveryKey)
         try { ArchiveVault.backup(app, key, host.syncAdapter(), provider) }
