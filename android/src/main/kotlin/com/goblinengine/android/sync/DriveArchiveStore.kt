@@ -1,6 +1,7 @@
 package com.goblinengine.android.sync
 
 import com.goblinengine.sync.ArchiveStore
+import com.goblinengine.sync.ArchiveProtection
 import com.goblinengine.sync.SnapshotEnvelope
 import com.goblinengine.sync.VaultArchiveEntry
 import org.json.JSONObject
@@ -73,19 +74,20 @@ internal class DriveArchiveStore(private val token: String) : ArchiveStore {
 
     private fun parse(app: String, obj: JSONObject): VaultArchiveEntry {
         val props = obj.getJSONObject("appProperties")
-        require(props.getString("goblinFormat") == "archive-v1" && props.getString("goblinApp") == app)
+        val protection = ArchiveProtection.fromFormat(props.getString("goblinFormat"))
+        require(props.getString("goblinApp") == app)
         val id = props.getString("goblinArchive")
         require(UUID.fromString(id).toString() == id)
         require(!obj.optBoolean("trashed") && obj.getString("mimeType") == mime)
         // The user may rename or move their file; archive identity lives in
-        // appProperties and is independently authenticated by ArchiveVault.
+        // appProperties and is checked by ArchiveVault for the chosen mode.
         return VaultArchiveEntry(app, id, validId(obj.getString("id")),
-            Instant.parse(obj.getString("createdTime")).toEpochMilli(), obj.getString("size").toLong())
+            Instant.parse(obj.getString("createdTime")).toEpochMilli(), obj.getString("size").toLong(), protection)
     }
 
     override fun list(app: String): List<VaultArchiveEntry> {
         SnapshotEnvelope.validateApp(app)
-        val query = "trashed = false and appProperties has { key='goblinFormat' and value='archive-v1' } and appProperties has { key='goblinApp' and value='$app' }"
+        val query = "trashed = false and (appProperties has { key='goblinFormat' and value='archive-v1' } or appProperties has { key='goblinFormat' and value='archive-standard-v1' }) and appProperties has { key='goblinApp' and value='$app' }"
         val result = mutableListOf<VaultArchiveEntry>()
         val seen = mutableSetOf<String>()
         var page: String? = null
@@ -106,20 +108,27 @@ internal class DriveArchiveStore(private val token: String) : ArchiveStore {
         return result
     }
 
-    override fun create(app: String, archiveId: String, encrypted: ByteArray): VaultArchiveEntry {
+    override fun create(app: String, archiveId: String, encrypted: ByteArray): VaultArchiveEntry =
+        upload(app, archiveId, encrypted, ArchiveProtection.ENCRYPTED)
+
+    override fun createStandard(app: String, archiveId: String, bytes: ByteArray): VaultArchiveEntry =
+        upload(app, archiveId, bytes, ArchiveProtection.STANDARD)
+
+    private fun upload(app: String, archiveId: String, bytes: ByteArray, protection: ArchiveProtection): VaultArchiveEntry {
         SnapshotEnvelope.validateApp(app)
         require(UUID.fromString(archiveId).toString() == archiveId)
-        require(encrypted.size in SnapshotEnvelope.OVERHEAD + 1..maxBytes)
-        val metadata = JSONObject().put("name", "GoblinSync-$app-$archiveId.gsv")
+        require(bytes.size in SnapshotEnvelope.OVERHEAD + 1..maxBytes)
+        val suffix = if (protection == ArchiveProtection.ENCRYPTED) "gsv" else "gsvplain"
+        val metadata = JSONObject().put("name", "GoblinSync-$app-$archiveId.$suffix")
             .put("mimeType", mime).put("appProperties", JSONObject()
-                .put("goblinFormat", "archive-v1").put("goblinApp", app).put("goblinArchive", archiveId))
+                .put("goblinFormat", protection.format).put("goblinApp", app).put("goblinArchive", archiveId))
             .toString().toByteArray(Charsets.UTF_8)
         val init = connection("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=" + encode(fields), "POST")
         val session = try {
             init.doOutput = true
             init.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             init.setRequestProperty("X-Upload-Content-Type", mime)
-            init.setRequestProperty("X-Upload-Content-Length", encrypted.size.toString())
+            init.setRequestProperty("X-Upload-Content-Length", bytes.size.toString())
             init.setFixedLengthStreamingMode(metadata.size)
             init.outputStream.use { it.write(metadata) }
             val status = init.responseCode
@@ -130,11 +139,11 @@ internal class DriveArchiveStore(private val token: String) : ArchiveStore {
         try {
             upload.doOutput = true
             upload.setRequestProperty("Content-Type", mime)
-            upload.setFixedLengthStreamingMode(encrypted.size)
-            upload.outputStream.use { it.write(encrypted) }
+            upload.setFixedLengthStreamingMode(bytes.size)
+            upload.outputStream.use { it.write(bytes) }
             // Foreground pilot: one media PUT. On interruption the user can
             // refresh the archive list before retrying; no blind overwrite.
-            return parse(app, json(upload)).also { require(it.archiveId == archiveId && it.encryptedBytes == encrypted.size.toLong()) }
+            return parse(app, json(upload)).also { require(it.archiveId == archiveId && it.encryptedBytes == bytes.size.toLong() && it.protection == protection) }
         } finally { upload.disconnect() }
     }
 
