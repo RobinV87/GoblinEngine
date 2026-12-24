@@ -71,3 +71,7 @@ A malicious server can withhold snapshots, return an old revision to a fresh dev
 ## S2 Android infrastructure
 
 See [Android integration, scheduling and recovery](goblinsync-android.md). S2 adds a HEAD revision probe; update the server image before using the Android runtime. The S1 desktop pilot remains compatible.
+
+## S4A/B — Optional Google Drive vault
+
+See [Google Drive archive pilot](goblinsync-drive.md). Manual create-only encrypted archives are separate from transactional server revisions. No automatic Drive sync or replication yet.
