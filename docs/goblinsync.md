@@ -67,3 +67,7 @@ A malicious server can withhold snapshots, return an old revision to a fresh dev
 - S3: BookGoblin and GoblinReader integration and clean-install restoration tests, then other apps.
 - S4: incremental record and asset transfer, resumable large file recovery, optional storage backends, desktop usability, device revocation and key management.
 - Security review and real-device recovery benchmark before production use.
+
+## S2 Android infrastructure
+
+See [Android integration, scheduling and recovery](goblinsync-android.md). S2 adds a HEAD revision probe; update the server image before using the Android runtime. The S1 desktop pilot remains compatible.
