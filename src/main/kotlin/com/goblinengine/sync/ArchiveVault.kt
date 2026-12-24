@@ -54,13 +54,15 @@ object ArchiveVault {
     fun backup(app: String, key: ByteArray, adapter: SyncAdapter, store: ArchiveStore): VaultArchiveEntry {
         val id = UUID.randomUUID().toString()
         val derived = archiveKey(app, id, key)
-        val plain = adapter.exportSnapshot()
         try {
+            // The adapter owns its exported bytes; do not zero a buffer it
+            // might retain. Encryption creates a separate ciphertext array.
+            val plain = adapter.exportSnapshot()
             val encrypted = SnapshotEnvelope.encrypt(app, 0, derived, plain)
             return store.create(app, id, encrypted).also {
                 require(it.app == app && it.archiveId == id && it.encryptedBytes == encrypted.size.toLong())
             }
-        } finally { derived.fill(0); plain.fill(0) }
+        } finally { derived.fill(0) }
     }
 
     /** Restore only an explicitly selected object. Provider metadata is not
@@ -72,7 +74,8 @@ object ArchiveVault {
             val bytes = store.read(entry)
             require(bytes.size.toLong() == entry.encryptedBytes)
             val plain = SnapshotEnvelope.decrypt(app, 0, derived, bytes)
-            try { adapter.mergeSnapshot(plain) } finally { plain.fill(0) }
+            // The app may retain the supplied buffer as part of its merge.
+            adapter.mergeSnapshot(plain)
         } finally { derived.fill(0) }
     }
 }
