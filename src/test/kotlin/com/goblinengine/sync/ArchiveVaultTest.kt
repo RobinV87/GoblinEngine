@@ -25,6 +25,12 @@ class ArchiveVaultTest {
             return VaultArchiveEntry(app, archiveId, "file-$archiveId", records.size.toLong(), encrypted.size.toLong())
                 .also { records.add(it) }
         }
+        override fun createStandard(app: String, archiveId: String, bytes: ByteArray): VaultArchiveEntry {
+            require(!contents.containsKey(archiveId))
+            contents[archiveId] = bytes.copyOf()
+            return VaultArchiveEntry(app, archiveId, "file-$archiveId", records.size.toLong(),
+                bytes.size.toLong(), ArchiveProtection.STANDARD).also { records.add(it) }
+        }
         override fun read(entry: VaultArchiveEntry) = contents.getValue(entry.archiveId).copyOf()
     }
 
@@ -70,6 +76,48 @@ class ArchiveVaultTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             ArchiveVault.recover("goblinreader", key, a, adapter, store)
+        }
+        assertEquals(0, adapter.restores)
+    }
+
+    @Test fun standardBackupsRecoverWithoutKeyAndCoexistWithEncryptedArchives() {
+        val store = Store()
+        val adapter = Adapter()
+        val old = ArchiveVault.backup(app, key, adapter, store)
+        adapter.data = "new notes".toByteArray()
+        val standard = ArchiveVault.backupStandard(app, adapter, store)
+        assertEquals(ArchiveProtection.STANDARD, standard.protection)
+        assertArrayEquals("new notes".toByteArray(), store.contents.getValue(standard.archiveId).copyOfRange(32, standard.encryptedBytes.toInt()))
+        assertEquals(listOf(standard, old), ArchiveVault.list(app, store))
+        ArchiveVault.recoverStandard(app, standard, adapter, store)
+        assertArrayEquals("new notes".toByteArray(), adapter.data)
+        ArchiveVault.recover(app, key, old, adapter, store)
+        assertArrayEquals("book notes".toByteArray(), adapter.data)
+        assertThrows(IllegalArgumentException::class.java) {
+            ArchiveVault.recoverStandard(app, old, adapter, store)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ArchiveVault.recover(app, key, standard, adapter, store)
+        }
+        assertEquals(2, adapter.restores)
+    }
+
+    @Test fun standardChecksumRejectsCorruptOrSwappedPayloadBeforeMerge() {
+        val store = Store()
+        val adapter = Adapter()
+        val a = ArchiveVault.backupStandard(app, adapter, store)
+        val b = ArchiveVault.backupStandard(app, adapter, store)
+        store.contents[b.archiveId] = store.contents.getValue(a.archiveId).copyOf()
+        assertThrows(IllegalArgumentException::class.java) {
+            ArchiveVault.recoverStandard(app, b, adapter, store)
+        }
+        val bytes = store.contents.getValue(a.archiveId)
+        bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+        assertThrows(IllegalArgumentException::class.java) {
+            ArchiveVault.recoverStandard(app, a, adapter, store)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ArchiveVault.recoverStandard("goblinreader", a, adapter, store)
         }
         assertEquals(0, adapter.restores)
     }

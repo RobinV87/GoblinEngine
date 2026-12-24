@@ -2,8 +2,18 @@ package com.goblinengine.sync
 
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.security.MessageDigest
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+
+enum class ArchiveProtection(val format: String) {
+    ENCRYPTED("archive-v1"), STANDARD("archive-standard-v1");
+
+    companion object {
+        fun fromFormat(format: String): ArchiveProtection = entries.singleOrNull { it.format == format }
+            ?: throw IllegalArgumentException("Unsupported archive format")
+    }
+}
 
 /** Archive providers are not transactional SyncTransports. They create unique
  * objects and expose an explicit recovery list. No last-writer-wins pointer. */
@@ -12,7 +22,9 @@ data class VaultArchiveEntry(
     val archiveId: String,
     val providerId: String,
     val createdMillis: Long,
+    // Historical field name: stored length for either archive protection mode.
     val encryptedBytes: Long,
+    val protection: ArchiveProtection = ArchiveProtection.ENCRYPTED,
 ) {
     init {
         SnapshotEnvelope.validateApp(app)
@@ -27,6 +39,9 @@ interface ArchiveStore {
     fun list(app: String): List<VaultArchiveEntry>
     /** Create only, no update or replacement of an existing object. */
     fun create(app: String, archiveId: String, encrypted: ByteArray): VaultArchiveEntry
+    /** Explicit opt-in; providers must never fall back to an unencrypted write. */
+    fun createStandard(app: String, archiveId: String, bytes: ByteArray): VaultArchiveEntry =
+        throw UnsupportedOperationException("Standard archives are not supported by this provider")
     fun read(entry: VaultArchiveEntry): ByteArray
 }
 
@@ -60,15 +75,53 @@ object ArchiveVault {
             val plain = adapter.exportSnapshot()
             val encrypted = SnapshotEnvelope.encrypt(app, 0, derived, plain)
             return store.create(app, id, encrypted).also {
-                require(it.app == app && it.archiveId == id && it.encryptedBytes == encrypted.size.toLong())
+                require(it.app == app && it.archiveId == id && it.encryptedBytes == encrypted.size.toLong() &&
+                    it.protection == ArchiveProtection.ENCRYPTED)
             }
         } finally { derived.fill(0) }
+    }
+
+    // Standard archives are plaintext with a domain-separated SHA-256 checksum.
+    // This detects accidental damage and identity mixups, NOT hostile edits
+    // by a party who can rewrite the file and recompute the checksum.
+    private fun standardDigest(app: String, archiveId: String, plain: ByteArray): ByteArray {
+        SnapshotEnvelope.validateApp(app)
+        require(UUID.fromString(archiveId).toString() == archiveId)
+        require(plain.size in 1..SnapshotEnvelope.MAX_PLAINTEXT)
+        return MessageDigest.getInstance("SHA-256").run {
+            update("goblinsync:archive-standard:v1\n$app\n$archiveId\n".toByteArray(StandardCharsets.UTF_8))
+            digest(plain)
+        }
+    }
+
+    /** Explicitly chosen standard mode. The cloud account controls access;
+     * content is readable to the provider and anyone granted file access. */
+    fun backupStandard(app: String, adapter: SyncAdapter, store: ArchiveStore): VaultArchiveEntry {
+        val id = UUID.randomUUID().toString()
+        val plain = adapter.exportSnapshot()
+        val bytes = standardDigest(app, id, plain) + plain
+        return store.createStandard(app, id, bytes).also {
+            require(it.app == app && it.archiveId == id && it.encryptedBytes == bytes.size.toLong() &&
+                it.protection == ArchiveProtection.STANDARD)
+        }
+    }
+
+    fun recoverStandard(app: String, entry: VaultArchiveEntry, adapter: SyncAdapter, store: ArchiveStore) {
+        require(entry.app == app && entry.protection == ArchiveProtection.STANDARD)
+        val bytes = store.read(entry)
+        require(bytes.size.toLong() == entry.encryptedBytes &&
+            bytes.size in 33..(SnapshotEnvelope.MAX_PLAINTEXT + 32))
+        val plain = bytes.copyOfRange(32, bytes.size)
+        require(MessageDigest.isEqual(bytes.copyOfRange(0, 32), standardDigest(app, entry.archiveId, plain))) {
+            "Standard archive checksum mismatch"
+        }
+        adapter.mergeSnapshot(plain)
     }
 
     /** Restore only an explicitly selected object. Provider metadata is not
      * trusted to establish ordering or integrity; authentication precedes merge. */
     fun recover(app: String, key: ByteArray, entry: VaultArchiveEntry, adapter: SyncAdapter, store: ArchiveStore) {
-        require(entry.app == app)
+        require(entry.app == app && entry.protection == ArchiveProtection.ENCRYPTED)
         val derived = archiveKey(app, entry.archiveId, key)
         try {
             val bytes = store.read(entry)
