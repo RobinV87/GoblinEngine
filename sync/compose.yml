@@ -1,0 +1,19 @@
+services:
+  goblinsync:
+    build: .
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      GOBLINSYNC_TOKEN: "${GOBLINSYNC_TOKEN:?Set a randomly generated vault access token}"
+    volumes:
+      - vault:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+volumes:
+  vault:
