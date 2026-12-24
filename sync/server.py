@@ -1,5 +1,6 @@
 """GoblinSync v1 single-vault server. Only opaque encrypted snapshots are stored."""
 import hmac
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -27,10 +28,15 @@ class Vault:
                 envelope BLOB NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY(app, revision))""")
 
+    @contextmanager
     def connect(self):
         db = sqlite3.connect(self.path, timeout=5)
-        db.execute("PRAGMA synchronous=FULL")
-        return db
+        try:
+            db.execute("PRAGMA synchronous=FULL")
+            with db:
+                yield db
+        finally:
+            db.close()
 
     def append(self, app, parent, envelope):
         if not re.fullmatch(APP, app) or not 0 <= parent < 2**63 - 1:
