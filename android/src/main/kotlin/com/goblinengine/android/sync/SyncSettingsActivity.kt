@@ -100,9 +100,9 @@ class SyncSettingsActivity : Activity() {
     private fun render(state: AndroidSyncStatus) {
         root.removeAllViews()
         text("GoblinSync", 26f)
-        text("Your storage. Your data. Encrypted snapshots.")
+        text("Your storage. Your data.")
         action("Google Drive vault (experimental)") { openDrive() }
-        text("Independent manual encrypted archives. No server required.")
+        text("Manual backups to Google Drive. Standard mode needs no recovery key; encrypted mode is optional. No server required.")
         text("Self-hosted vault", 20f)
         if (!state.configured) {
             text("Not connected. Automatic backups are disabled.")
