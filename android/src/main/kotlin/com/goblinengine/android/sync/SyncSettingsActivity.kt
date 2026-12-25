@@ -25,6 +25,7 @@ class SyncSettingsActivity : Activity() {
     private var running = false
     private lateinit var sync: GoblinSync
     private var drive: DriveVaultUi? = null
+    private var driveState: DriveBackupState? = null
 
     private fun openDrive() {
         if (running) return
@@ -82,14 +83,17 @@ class SyncSettingsActivity : Activity() {
         text("Working… Keep this screen open for the result.")
         executor.execute {
             val result = runCatching { work() }
+            val localDriveState = runCatching { sync.driveStatus() }.getOrNull()
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 running = false
+                driveState = localDriveState
                 result.fold(::render) {
                     root.removeAllViews()
                     text("Could not complete the operation. Your local app data was not intentionally replaced.")
                     text("If the local key cannot be unlocked, disconnect and reconnect using your offline recovery key.")
                     action("Google Drive vault (experimental)") { openDrive() }
+                    action("Disable automatic Drive backups") { confirmDisableDrive() }
                     action("Refresh") { runTask { sync.status() } }
                     action("Disconnect local vault") { confirmDisconnect() }
                 }
@@ -103,6 +107,12 @@ class SyncSettingsActivity : Activity() {
         text("Your storage. Your data.")
         action("Google Drive vault (experimental)") { openDrive() }
         text("Manual or opt-in periodic backups to Google Drive. Standard mode needs no recovery key; encrypted manual backups are optional. No server required.")
+        driveState?.let { state ->
+            text(if (state.enabled) "Automatic Drive backups enabled on this device" else "Automatic Drive backups off", 15f)
+            if (state.lastVerifiedMillis > 0) text("Last verified Drive upload on this device: " + DateFormat.getDateTimeInstance().format(Date(state.lastVerifiedMillis)), 14f)
+            if (state.message.isNotBlank()) text(state.message, 14f)
+        }
+        if (driveState?.enabled != false) action("Disable automatic Drive backups") { confirmDisableDrive() }
         text("Self-hosted vault", 20f)
         if (!state.configured) {
             text("Not connected. Automatic backups are disabled.")
@@ -158,6 +168,14 @@ class SyncSettingsActivity : Activity() {
         }
         text("Only consistent snapshots up to 32 MiB are supported. Keep an offline copy of your recovery key and access token.")
         action("Disconnect local vault") { confirmDisconnect() }
+    }
+
+    private fun confirmDisableDrive() {
+        AlertDialog.Builder(this).setTitle("Disable automatic Drive backups?")
+            .setMessage("Stop future automatic uploads on this device. Existing archives and app data remain. An already-running upload may finish.")
+            .setNegativeButton("Cancel", null).setPositiveButton("Disable") { _, _ ->
+                runTask { sync.disableDrive(); sync.status() }
+            }.show()
     }
 
     private fun connectDialog() {
