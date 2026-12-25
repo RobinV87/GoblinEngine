@@ -119,7 +119,8 @@ internal class LocalVaultUi(
         val mode = (data?.flags ?: 0) and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         work("Checking persistent folder access…", {
             require(mode == (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
-            activity.contentResolver.takePersistableUriPermission(uri, mode)
+            activity.contentResolver.takePersistableUriPermission(uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             sync.selectLocalFolder(uri)
         }) { reload() }
     }
