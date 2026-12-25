@@ -47,6 +47,8 @@ class GoblinSync(context: Context) {
     private val launchName = "goblinsync.launch.$app"
     private val driveName = "goblinsync.drive.$app"
     private val driveSettings = DriveBackupSettings(this.context, app)
+    private val localSettings = LocalBackupSettings(this.context, app)
+    private val localName = "goblinsync.local.$app"
 
     // All operations are serialized within the app process, including manual
     // recovery and changes to connection settings. Do not call on the UI thread.
@@ -179,6 +181,103 @@ class GoblinSync(context: Context) {
         entry
     }
 
+    internal fun localStatus(): LocalBackupState = synchronized(lock) { localSettings.load() }
+
+    internal fun selectLocalFolder(uri: android.net.Uri): LocalBackupState = synchronized(lock) {
+        val provider = LocalArchiveStore(context, uri)
+        provider.candidateCount(app)
+        val old = runCatching { localSettings.load() }.getOrDefault(LocalBackupState())
+        val state = old.copy(folder = uri.toString(), enabled = false,
+            lastVerifiedMillis = if (old.folder == uri.toString()) old.lastVerifiedMillis else 0,
+            message = "Folder selected. Automatic backup is off until enabled.")
+        localSettings.save(state)
+        WorkManager.getInstance(context).cancelUniqueWork(localName)
+        state
+    }
+
+    private fun localProvider(state: LocalBackupState): LocalArchiveStore {
+        require(state.folder.isNotBlank()) { "Choose a backup folder first" }
+        return LocalArchiveStore(context, android.net.Uri.parse(state.folder))
+    }
+
+    internal fun localArchives(): List<VaultArchiveEntry> = synchronized(lock) {
+        ArchiveVault.list(app, localProvider(localSettings.load()))
+    }
+
+    internal fun configureLocal(hours: Int, limit: Int): LocalBackupState = synchronized(lock) {
+        val old = localSettings.load()
+        localProvider(old).candidateCount(app)
+        val state = old.copy(enabled = true, intervalHours = hours, archiveLimit = limit,
+            message = "Automatic metadata backup enabled.")
+        localSettings.save(state)
+        // No connectivity constraint: local storage works offline.
+        val request = PeriodicWorkRequest.Builder(LocalBackupWorker::class.java, hours.toLong(), TimeUnit.HOURS)
+            .setConstraints(Constraints.Builder().setRequiresStorageNotLow(true).build()).build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(localName, ExistingPeriodicWorkPolicy.UPDATE, request)
+        state
+    }
+
+    internal fun disableLocal(): LocalBackupState = synchronized(lock) {
+        val state = runCatching { localSettings.load() }.getOrDefault(LocalBackupState())
+            .copy(enabled = false, message = "Automatic backup disabled. Files retained.")
+        localSettings.save(state)
+        WorkManager.getInstance(context).cancelUniqueWork(localName)
+        state
+    }
+
+    internal fun forgetLocal(): LocalBackupState = synchronized(lock) {
+        val old = runCatching { localSettings.load() }.getOrDefault(LocalBackupState())
+        val state = LocalBackupState(message = "Folder disconnected. Files retained.")
+        localSettings.save(state)
+        WorkManager.getInstance(context).cancelUniqueWork(localName)
+        if (old.folder.isNotBlank()) runCatching {
+            context.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(old.folder),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        state
+    }
+
+    private fun writeLocal(state: LocalBackupState, provider: LocalArchiveStore): VaultArchiveEntry {
+        val entry = ArchiveVault.backupStandardVerified(app, host.syncAdapter(), provider)
+        localSettings.save(state.copy(lastVerifiedMillis = System.currentTimeMillis(),
+            message = "Local backup written and read-back verified."))
+        return entry
+    }
+
+    internal fun backupLocalNow(): VaultArchiveEntry = synchronized(lock) {
+        val state = localSettings.load()
+        try {
+            writeLocal(state, localProvider(state))
+        } catch (e: Exception) {
+            localSettings.save(state.copy(message = "Local backup not verified. Check folder access, free space and existing files."))
+            throw e
+        }
+    }
+
+    internal fun runLocalAutomatic() = synchronized(lock) {
+        val state = localSettings.load()
+        if (!state.due(System.currentTimeMillis())) return@synchronized
+        try {
+            val provider = localProvider(state)
+            if (!state.belowCap(provider.candidateCount(app))) {
+                localSettings.save(state.copy(message = "Archive safety cap reached. Review the folder; no files were deleted."))
+                return@synchronized
+            }
+            writeLocal(state, provider)
+        } catch (_: Exception) {
+            localSettings.save(state.copy(message = "Automatic backup not verified. Check folder access, mounted storage and free space."))
+            // An interrupted write may have left a file. Do not retry immediately.
+        }
+    }
+
+    internal fun previewLocal(entry: VaultArchiveEntry): StandardArchivePreview = synchronized(lock) {
+        ArchiveVault.previewStandard(app, entry, host.syncAdapter(), localProvider(localSettings.load()))
+    }
+
+    internal fun recoverLocal(entry: VaultArchiveEntry, preview: StandardArchivePreview) = synchronized(lock) {
+        ArchiveVault.recoverPreviewedStandard(app, entry, preview, host.syncAdapter(), localProvider(localSettings.load()))
+    }
+
     internal fun driveStatus(): DriveBackupState = synchronized(lock) { driveSettings.load() }
 
     internal fun configureDrive(accountHash: String, hours: Int, limit: Int, wifiOnly: Boolean): DriveBackupState = synchronized(lock) {
@@ -298,6 +397,15 @@ class SyncWorker(context: Context, parameters: WorkerParameters) : Worker(contex
 class DriveBackupWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
     override fun doWork(): Result = try {
         GoblinSync(applicationContext).runDriveAutomatic()
+        Result.success()
+    } catch (_: Exception) { Result.failure() }
+}
+
+
+/** Offline-capable upload-only metadata backup. Never restores or deletes data. */
+class LocalBackupWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
+    override fun doWork(): Result = try {
+        GoblinSync(applicationContext).runLocalAutomatic()
         Result.success()
     } catch (_: Exception) { Result.failure() }
 }
