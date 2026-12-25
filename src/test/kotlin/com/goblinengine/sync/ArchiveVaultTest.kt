@@ -122,6 +122,68 @@ class ArchiveVaultTest {
         assertEquals(0, adapter.restores)
     }
 
+    @Test fun verifiedStandardBackupRequiresExactReadBack() {
+        val store = Store()
+        val adapter = Adapter()
+        val entry = ArchiveVault.backupStandardVerified(app, adapter, store)
+        assertEquals(ArchiveProtection.STANDARD, entry.protection)
+        val corrupt = object : ArchiveStore by store {
+            override fun read(entry: VaultArchiveEntry): ByteArray = store.read(entry).also {
+                it[it.lastIndex] = (it.last().toInt() xor 1).toByte()
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ArchiveVault.backupStandardVerified(app, adapter, corrupt)
+        }
+        assertEquals(0, adapter.restores)
+        assertEquals(2, store.records.size) // failed verification never deletes an uploaded file
+    }
+
+    @Test fun previewIsReadOnlyAndExactApprovedBytesAreRequired() {
+        val store = Store()
+        val adapter = Adapter()
+        val entry = ArchiveVault.backupStandardVerified(app, adapter, store)
+        val inspecting = object : SyncAdapter by adapter, ArchiveSnapshotInspector {
+            override fun inspectSnapshot(snapshot: ByteArray): ArchiveSnapshotInspection {
+                assertArrayEquals("book notes".toByteArray(), snapshot)
+                return ArchiveSnapshotInspection("2 notes")
+            }
+        }
+        val preview = ArchiveVault.previewStandard(app, entry, inspecting, store)
+        assertEquals("2 notes", preview.description)
+        assertTrue(preview.canRestore)
+        assertEquals(0, adapter.restores)
+        // Rewrite with a valid checksum and the same length/identity.
+        val changed = "fake notes".toByteArray()
+        val digest = java.security.MessageDigest.getInstance("SHA-256").run {
+            update("goblinsync:archive-standard:v1\n$app\n${entry.archiveId}\n".toByteArray(Charsets.UTF_8))
+            digest(changed)
+        }
+        store.contents[entry.archiveId] = digest + changed
+        assertThrows(IllegalArgumentException::class.java) {
+            ArchiveVault.recoverPreviewedStandard(app, entry, preview, inspecting, store)
+        }
+        assertEquals(0, adapter.restores)
+    }
+
+    @Test fun blockedPreviewDoesNotPermitRecoveryAndSuccessfulPreviewMergesOnce() {
+        val store = Store()
+        val adapter = Adapter()
+        val entry = ArchiveVault.backupStandardVerified(app, adapter, store)
+        val blocked = object : SyncAdapter by adapter, ArchiveSnapshotInspector {
+            override fun inspectSnapshot(snapshot: ByteArray) = ArchiveSnapshotInspection("Conflict", false)
+        }
+        val preview = ArchiveVault.previewStandard(app, entry, blocked, store)
+        assertFalse(preview.canRestore)
+        assertThrows(IllegalArgumentException::class.java) {
+            ArchiveVault.recoverPreviewedStandard(app, entry, preview, blocked, store)
+        }
+        assertEquals(0, adapter.restores)
+        val accepted = ArchiveVault.previewStandard(app, entry, adapter, store)
+        ArchiveVault.recoverPreviewedStandard(app, entry, accepted, adapter, store)
+        assertEquals(1, adapter.restores)
+    }
+
     @Test fun duplicateIdentitiesAndInvalidSizesAreRejected() {
         val store = Store()
         val entry = ArchiveVault.backup(app, key, Adapter(), store)
