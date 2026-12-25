@@ -25,7 +25,19 @@ class SyncSettingsActivity : Activity() {
     private var running = false
     private lateinit var sync: GoblinSync
     private var drive: DriveVaultUi? = null
+    private var local: LocalVaultUi? = null
+    private var localState: LocalBackupState? = null
     private var driveState: DriveBackupState? = null
+
+    private fun openLocal() {
+        if (running) return
+        running = true
+        local = LocalVaultUi(this, sync, executor) {
+            local = null
+            running = false
+            runTask { sync.status() }
+        }.also { it.open() }
+    }
 
     private fun openDrive() {
         if (running) return
@@ -41,6 +53,7 @@ class SyncSettingsActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == DriveVaultUi.REQUEST) drive?.onResult(resultCode, data)
+        if (requestCode == LocalVaultUi.REQUEST) local?.onResult(resultCode, data)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,14 +97,18 @@ class SyncSettingsActivity : Activity() {
         executor.execute {
             val result = runCatching { work() }
             val localDriveState = runCatching { sync.driveStatus() }.getOrNull()
+            val folderState = runCatching { sync.localStatus() }.getOrNull()
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 running = false
                 driveState = localDriveState
+                localState = folderState
                 result.fold(::render) {
                     root.removeAllViews()
                     text("Could not complete the operation. Your local app data was not intentionally replaced.")
                     text("If the local key cannot be unlocked, disconnect and reconnect using your offline recovery key.")
+                    action("Local backup") { openLocal() }
+                    action("Disable automatic local backups") { runTask { sync.disableLocal(); sync.status() } }
                     action("Google Drive vault (experimental)") { openDrive() }
                     action("Disable automatic Drive backups") { confirmDisableDrive() }
                     action("Refresh") { runTask { sync.status() } }
@@ -105,6 +122,16 @@ class SyncSettingsActivity : Activity() {
         root.removeAllViews()
         text("GoblinSync", 26f)
         text("Your storage. Your data.")
+        text("Local storage", 20f)
+        action("Local backup") { openLocal() }
+        text("Choose a device, SD card or USB folder for verified metadata backups. No Google account, network or recovery code required for local storage.", 14f)
+        localState?.let { state ->
+            text(if (state.enabled) "Automatic local backups enabled" else "Automatic local backups off", 15f)
+            if (state.lastVerifiedMillis > 0) text("Last verified local backup: " + DateFormat.getDateTimeInstance().format(Date(state.lastVerifiedMillis)), 14f)
+            if (state.message.isNotBlank()) text(state.message, 14f)
+        }
+        if (localState?.enabled != false) action("Disable automatic local backups") { runTask { sync.disableLocal(); sync.status() } }
+        text("Google Drive", 20f)
         action("Google Drive vault (experimental)") { openDrive() }
         text("Manual or opt-in periodic backups to Google Drive. Standard mode needs no recovery key; encrypted manual backups are optional. No server required.")
         driveState?.let { state ->
@@ -228,6 +255,8 @@ class SyncSettingsActivity : Activity() {
 
     override fun onDestroy() {
         // Do not interrupt an in-flight app merge; it must finish or roll back.
+        local?.destroy()
+        local = null
         drive?.destroy()
         drive = null
         executor.shutdown()
