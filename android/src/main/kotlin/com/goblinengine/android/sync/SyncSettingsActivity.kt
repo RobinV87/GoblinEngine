@@ -102,7 +102,7 @@ class SyncSettingsActivity : Activity() {
         text("GoblinSync", 26f)
         text("Your storage. Your data.")
         action("Google Drive vault (experimental)") { openDrive() }
-        text("Manual backups to Google Drive. Standard mode needs no recovery key; encrypted mode is optional. No server required.")
+        text("Manual or opt-in periodic backups to Google Drive. Standard mode needs no recovery key; encrypted manual backups are optional. No server required.")
         text("Self-hosted vault", 20f)
         if (!state.configured) {
             text("Not connected. Automatic backups are disabled.")
