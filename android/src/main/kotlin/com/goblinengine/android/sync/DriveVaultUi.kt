@@ -214,13 +214,15 @@ internal class DriveVaultUi(
     private fun standardRecovery(entry: VaultArchiveEntry, entries: List<VaultArchiveEntry>) {
         val store = provider ?: return close()
         work("Checking archive and preparing recovery preview…", { sync.previewStandardArchive(entry, store) }) { preview ->
-            show(AlertDialog.Builder(activity).setTitle("Review recovery")
+            val builder = AlertDialog.Builder(activity).setTitle(if (preview.canRestore) "Review recovery" else "Recovery blocked")
                 .setMessage("Account: $account\nArchive: ${entry.archiveId}\n\n${preview.description}\n\nStandard backup, no key needed. Recovery rechecks the exact previewed content and validates the merge again.")
-                .setPositiveButton("Recover") { _, _ ->
-                    work("Checking and recovering backup…", { sync.recoverPreviewedStandardArchive(entry, preview, store) }) {
-                        completed("Recovery completed. Reopen the app to reload its data.")
-                    }
-                }.setNegativeButton("Cancel") { _, _ -> choose(entries) }.setOnCancelListener { choose(entries) })
+                .setNegativeButton("Back") { _, _ -> choose(entries) }.setOnCancelListener { choose(entries) }
+            if (preview.canRestore) builder.setPositiveButton("Recover") { _, _ ->
+                work("Checking and recovering backup…", { sync.recoverPreviewedStandardArchive(entry, preview, store) }) {
+                    completed("Recovery completed. Reopen the app to reload its data.")
+                }
+            }
+            show(builder)
         }
     }
 
