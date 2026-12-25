@@ -198,7 +198,8 @@ class GoblinSync(context: Context) {
     }
 
     internal fun disableDrive(): DriveBackupState = synchronized(lock) {
-        val state = driveSettings.load().copy(enabled = false, message = "Automatic backups disabled. Existing archives retained.")
+        val state = runCatching { driveSettings.load() }.getOrDefault(DriveBackupState())
+            .copy(enabled = false, message = "Automatic backups disabled. Existing archives retained.")
         driveSettings.save(state)
         WorkManager.getInstance(context).cancelUniqueWork(driveName)
         state
@@ -207,12 +208,9 @@ class GoblinSync(context: Context) {
     /** Background is upload-only, with no UI resolution, tokens or keys saved.
      * Serialize authorization, consent and archive operations so a stale job
      * cannot upload after an account switch or local disable has committed. */
-    internal fun runDriveAutomatic(): Boolean = synchronized(lock) {
+    internal fun runDriveAutomatic() = synchronized(lock) {
         val state = driveSettings.load()
-        if (!state.enabled) return@synchronized false
-        val now = System.currentTimeMillis()
-        if (state.lastVerifiedMillis in 1..now &&
-            now - state.lastVerifiedMillis < TimeUnit.HOURS.toMillis(state.intervalHours.toLong())) return@synchronized false
+        if (!state.due(System.currentTimeMillis())) return@synchronized
         fun status(message: String) { driveSettings.save(state.copy(message = message)) }
         try {
             val request = AuthorizationRequest.builder()
@@ -220,22 +218,21 @@ class GoblinSync(context: Context) {
             val result = Tasks.await(Identity.getAuthorizationClient(context).authorize(request), 30, TimeUnit.SECONDS)
             if (result.hasResolution() || !result.grantedScopes.contains(DriveVaultUi.SCOPE) || result.accessToken.isNullOrBlank()) {
                 status("Google needs authorization. Open Drive vault; no backup was uploaded.")
-                return@synchronized false
+                return@synchronized
             }
             val provider = DriveArchiveStore(requireNotNull(result.accessToken))
-            if (provider.accountIdentity().fingerprint != state.accountHash) {
+            if (!state.matchesAccount(provider.accountIdentity().fingerprint)) {
                 status("Google account changed. Review automatic backup settings; no backup was uploaded.")
-                return@synchronized false
+                return@synchronized
             }
             val entries = ArchiveVault.list(app, provider)
-            if (entries.size >= state.archiveLimit) {
+            if (!state.belowCap(entries.size)) {
                 status("Archive safety cap reached. Review Drive backups or increase the cap; no files were deleted.")
-                return@synchronized false
+                return@synchronized
             }
             ArchiveVault.backupStandardVerified(app, host.syncAdapter(), provider)
             driveSettings.save(state.copy(lastVerifiedMillis = System.currentTimeMillis(),
                 message = "Automatic backup uploaded and read-back verified."))
-            false
         } catch (e: Exception) {
             val transient = e is IOException || e is java.util.concurrent.TimeoutException ||
                 e is DriveHttpError && (e.status == 408 || e.status == 429 || e.status in 500..599 && e.status != 507)
@@ -246,7 +243,6 @@ class GoblinSync(context: Context) {
                 else -> "Automatic backup stopped safely. Open Drive vault to review authorization or compatibility."
             })
             // Do not immediately retry an ambiguous upload: it may have succeeded.
-            false
         }
     }
 
