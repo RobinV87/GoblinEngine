@@ -26,8 +26,20 @@ class SyncSettingsActivity : Activity() {
     private lateinit var sync: GoblinSync
     private var drive: DriveVaultUi? = null
     private var local: LocalVaultUi? = null
+    private var nas: NasVaultUi? = null
+    private var nasState: NasBackupState? = null
     private var localState: LocalBackupState? = null
     private var driveState: DriveBackupState? = null
+
+    private fun openNas() {
+        if (running) return
+        running = true
+        nas = NasVaultUi(this, sync, executor) {
+            nas = null
+            running = false
+            runTask { sync.status() }
+        }.also { it.open() }
+    }
 
     private fun openLocal() {
         if (running) return
@@ -98,16 +110,19 @@ class SyncSettingsActivity : Activity() {
             val result = runCatching { work() }
             val localDriveState = runCatching { sync.driveStatus() }.getOrNull()
             val folderState = runCatching { sync.localStatus() }.getOrNull()
+            val networkState = runCatching { sync.nasStatus() }.getOrNull()
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 running = false
                 driveState = localDriveState
                 localState = folderState
+                nasState = networkState
                 result.fold(::render) {
                     root.removeAllViews()
                     text("Could not complete the operation. Your local app data was not intentionally replaced.")
                     text("If the local key cannot be unlocked, disconnect and reconnect using your offline recovery key.")
                     action("Local backup") { openLocal() }
+                    action("NAS backup") { openNas() }
                     action("Disable automatic local backups") { runTask { sync.disableLocal(); sync.status() } }
                     action("Google Drive vault (experimental)") { openDrive() }
                     action("Disable automatic Drive backups") { confirmDisableDrive() }
@@ -131,6 +146,15 @@ class SyncSettingsActivity : Activity() {
             if (state.message.isNotBlank()) text(state.message, 14f)
         }
         if (localState?.enabled != false) action("Disable automatic local backups") { runTask { sync.disableLocal(); sync.status() } }
+        text("Network storage / NAS", 20f)
+        action("NAS backup") { openNas() }
+        text("SMB 2/3 (signed, trusted LAN or VPN) and HTTPS WebDAV. Standard metadata backups need no recovery key or Google account.", 14f)
+        nasState?.let { state ->
+            text(if (state.enabled) "Automatic NAS backups enabled" else "Automatic NAS backups off", 15f)
+            if (state.lastVerifiedMillis > 0) text("Last verified NAS backup: " + DateFormat.getDateTimeInstance().format(Date(state.lastVerifiedMillis)), 14f)
+            if (state.message.isNotBlank()) text(state.message, 14f)
+        }
+        if (nasState?.enabled == true) action("Disable automatic NAS backups") { runTask { sync.disableNas(); sync.status() } }
         text("Google Drive", 20f)
         action("Google Drive vault (experimental)") { openDrive() }
         text("Manual or opt-in periodic backups to Google Drive. Standard mode needs no recovery key; encrypted manual backups are optional. No server required.")
@@ -255,6 +279,8 @@ class SyncSettingsActivity : Activity() {
 
     override fun onDestroy() {
         // Do not interrupt an in-flight app merge; it must finish or roll back.
+        nas?.destroy()
+        nas = null
         local?.destroy()
         local = null
         drive?.destroy()

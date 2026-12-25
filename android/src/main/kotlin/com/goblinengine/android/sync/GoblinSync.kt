@@ -49,6 +49,8 @@ class GoblinSync(context: Context) {
     private val driveSettings = DriveBackupSettings(this.context, app)
     private val localSettings = LocalBackupSettings(this.context, app)
     private val localName = "goblinsync.local.$app"
+    private val nasSettings = NasBackupSettings(this.context, app)
+    private val nasName = "goblinsync.nas.$app"
 
     // All operations are serialized within the app process, including manual
     // recovery and changes to connection settings. Do not call on the UI thread.
@@ -179,6 +181,100 @@ class GoblinSync(context: Context) {
                 message = "Backup uploaded and read-back verified."))
         }
         entry
+    }
+
+    private fun nasProvider(destination: NasDestination): NasArchiveStore = NasArchiveStore(
+        when (destination.protocol) {
+            NasProtocol.SMB -> SmbNasTransport(destination)
+            NasProtocol.WEBDAV -> WebDavNasTransport(destination)
+        })
+
+    internal fun nasStatus(): NasBackupState? = synchronized(lock) { nasSettings.load() }
+
+    internal fun testNas(destination: NasDestination): Int = synchronized(lock) {
+        nasProvider(destination).candidateCount(app)
+    }
+
+    /** Test connectivity before storing consent. Changing a destination always
+     * disables the schedule and clears the previous verified-upload checkpoint. */
+    internal fun connectNas(destination: NasDestination): NasBackupState = synchronized(lock) {
+        nasProvider(destination).candidateCount(app)
+        val state = NasBackupState(destination, message = "Directory listing succeeded. Verify write access with a manual backup.")
+        nasSettings.save(state)
+        WorkManager.getInstance(context).cancelUniqueWork(nasName)
+        state
+    }
+
+    internal fun nasArchives(): List<VaultArchiveEntry> = synchronized(lock) {
+        val state = requireNotNull(nasSettings.load()) { "Connect network storage first" }
+        ArchiveVault.list(app, nasProvider(state.destination))
+    }
+
+    internal fun configureNas(hours: Int, limit: Int, unmetered: Boolean): NasBackupState = synchronized(lock) {
+        val old = requireNotNull(nasSettings.load())
+        val state = old.copy(enabled = true, intervalHours = hours, archiveLimit = limit,
+            unmeteredOnly = unmetered, message = "Automatic network metadata backups enabled.")
+        nasSettings.save(state)
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(if (unmetered) NetworkType.UNMETERED else NetworkType.CONNECTED)
+            .setRequiresStorageNotLow(true).build()
+        val request = PeriodicWorkRequest.Builder(NasBackupWorker::class.java, hours.toLong(), TimeUnit.HOURS)
+            .setConstraints(constraints).build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(nasName, ExistingPeriodicWorkPolicy.UPDATE, request)
+        state
+    }
+
+    internal fun disableNas() = synchronized(lock) {
+        val old = nasSettings.load()
+        if (old != null) nasSettings.save(old.copy(enabled = false, message = "Automatic backup disabled. Files retained."))
+        WorkManager.getInstance(context).cancelUniqueWork(nasName)
+    }
+
+    internal fun disconnectNas() = synchronized(lock) {
+        WorkManager.getInstance(context).cancelUniqueWork(nasName)
+        nasSettings.delete()
+    }
+
+    private fun writeNas(state: NasBackupState, provider: NasArchiveStore): VaultArchiveEntry {
+        val entry = ArchiveVault.backupStandardVerified(app, host.syncAdapter(), provider)
+        nasSettings.save(state.copy(lastVerifiedMillis = System.currentTimeMillis(),
+            message = "Network backup written and read-back verified."))
+        return entry
+    }
+
+    internal fun backupNasNow(): VaultArchiveEntry = synchronized(lock) {
+        val state = requireNotNull(nasSettings.load())
+        try { writeNas(state, nasProvider(state.destination)) }
+        catch (e: Exception) {
+            nasSettings.save(state.copy(message = "Network backup not verified. Check server access, credentials, space and existing archives."))
+            throw e
+        }
+    }
+
+    internal fun runNasAutomatic() = synchronized(lock) {
+        val state = nasSettings.load() ?: return@synchronized
+        if (!state.due(System.currentTimeMillis())) return@synchronized
+        try {
+            val provider = nasProvider(state.destination)
+            if (!state.belowCap(provider.candidateCount(app))) {
+                nasSettings.save(state.copy(message = "Archive safety cap reached. No files deleted."))
+                return@synchronized
+            }
+            writeNas(state, provider)
+        } catch (_: Exception) {
+            nasSettings.save(state.copy(message = "Automatic network backup not verified. Check NAS connectivity and access."))
+            // Do not immediately retry an ambiguous upload.
+        }
+    }
+
+    internal fun previewNas(entry: VaultArchiveEntry): StandardArchivePreview = synchronized(lock) {
+        val state = requireNotNull(nasSettings.load())
+        ArchiveVault.previewStandard(app, entry, host.syncAdapter(), nasProvider(state.destination))
+    }
+
+    internal fun recoverNas(entry: VaultArchiveEntry, preview: StandardArchivePreview) = synchronized(lock) {
+        val state = requireNotNull(nasSettings.load())
+        ArchiveVault.recoverPreviewedStandard(app, entry, preview, host.syncAdapter(), nasProvider(state.destination))
     }
 
     internal fun localStatus(): LocalBackupState = synchronized(lock) { localSettings.load() }
@@ -406,6 +502,15 @@ class DriveBackupWorker(context: Context, parameters: WorkerParameters) : Worker
 class LocalBackupWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
     override fun doWork(): Result = try {
         GoblinSync(applicationContext).runLocalAutomatic()
+        Result.success()
+    } catch (_: Exception) { Result.failure() }
+}
+
+
+/** Network metadata worker. Never recovers data or deletes remote archives. */
+class NasBackupWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
+    override fun doWork(): Result = try {
+        GoblinSync(applicationContext).runNasAutomatic()
         Result.success()
     } catch (_: Exception) { Result.failure() }
 }
