@@ -48,10 +48,11 @@ interface ArchiveStore {
 /** Optional consumer-owned, read-only validation and human-readable counts.
  * Preview implementations must never write local data. */
 interface ArchiveSnapshotInspector {
-    fun inspectSnapshot(snapshot: ByteArray): String
+    fun inspectSnapshot(snapshot: ByteArray): ArchiveSnapshotInspection
 }
 
-data class StandardArchivePreview(val sha256: String, val description: String)
+data class ArchiveSnapshotInspection(val description: String, val canRestore: Boolean = true)
+data class StandardArchivePreview(val sha256: String, val description: String, val canRestore: Boolean = true)
 
 object ArchiveVault {
     // Domain separation from revision-based server snapshots and other apps.
@@ -145,9 +146,9 @@ object ArchiveVault {
     fun previewStandard(app: String, entry: VaultArchiveEntry, adapter: SyncAdapter, store: ArchiveStore): StandardArchivePreview {
         val plain = readStandard(app, entry, store)
         val hash = fingerprint(plain)
-        val description = (adapter as? ArchiveSnapshotInspector)?.inspectSnapshot(plain)
-            ?: "Archive checksum verified. This app will validate its contents during recovery."
-        return StandardArchivePreview(hash, description)
+        val inspection = (adapter as? ArchiveSnapshotInspector)?.inspectSnapshot(plain)
+            ?: ArchiveSnapshotInspection("Archive checksum verified. This app will validate its contents during recovery.")
+        return StandardArchivePreview(hash, inspection.description, inspection.canRestore)
     }
 
     fun recoverStandard(app: String, entry: VaultArchiveEntry, adapter: SyncAdapter, store: ArchiveStore) {
@@ -158,6 +159,7 @@ object ArchiveVault {
      * The app adapter must still revalidate against current local state. */
     fun recoverPreviewedStandard(app: String, entry: VaultArchiveEntry, preview: StandardArchivePreview,
                                  adapter: SyncAdapter, store: ArchiveStore) {
+        require(preview.canRestore) { "Recovery preview rejected" }
         val plain = readStandard(app, entry, store)
         require(fingerprint(plain) == preview.sha256) { "Archive changed after preview" }
         adapter.mergeSnapshot(plain)
