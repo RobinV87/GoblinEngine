@@ -23,6 +23,12 @@ internal data class DriveBackupState(
         require(archiveLimit in setOf(30, 90, 180))
         require(lastVerifiedMillis >= 0 && message.length <= 500)
     }
+
+    fun due(now: Long): Boolean = enabled && (lastVerifiedMillis == 0L || lastVerifiedMillis > now ||
+        now - lastVerifiedMillis >= java.util.concurrent.TimeUnit.HOURS.toMillis(intervalHours.toLong()))
+
+    fun matchesAccount(fingerprint: String): Boolean = enabled && fingerprint.isNotBlank() && accountHash == fingerprint
+    fun belowCap(count: Int): Boolean = count in 0 until archiveLimit
 }
 
 internal class DriveBackupSettings(context: Context, app: String) {
