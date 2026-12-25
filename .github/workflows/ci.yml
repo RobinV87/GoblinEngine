@@ -23,6 +23,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build and test
         run: ./gradlew --no-daemon clean :build :android:assembleDebug :android:testDebugUnitTest :android:lintDebug
+      - name: Start disposable signed Samba NAS fixture
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y samba smbclient
+          sudo useradd -M -s /usr/sbin/nologin goblinci
+          printf 'nas-ci-only\nnas-ci-only\n' | sudo smbpasswd -s -a goblinci
+          sudo install -d -m 0700 -o goblinci -g goblinci /tmp/goblin-nas-fixture
+          printf '[global]\n server min protocol = SMB2\n server signing = mandatory\n interfaces = lo\n bind interfaces only = yes\n[goblin-nas-fixture]\n path = /tmp/goblin-nas-fixture\n read only = no\n valid users = goblinci\n' | sudo tee /etc/samba/smb.conf
+          sudo systemctl restart smbd
+          smbclient //127.0.0.1/goblin-nas-fixture -U goblinci%nas-ci-only -m SMB3 -c ls
+      - name: Verify create-only NAS backup and recovery against Samba
+        env:
+          NAS_TEST_HOST: 127.0.0.1
+        run: ./gradlew --no-daemon :android:testDebugUnitTest --tests '*NasArchiveTest.signedSambaArchiveRoundTrip' --rerun-tasks
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
