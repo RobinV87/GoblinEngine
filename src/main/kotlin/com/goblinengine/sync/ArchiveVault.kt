@@ -45,6 +45,14 @@ interface ArchiveStore {
     fun read(entry: VaultArchiveEntry): ByteArray
 }
 
+/** Optional consumer-owned, read-only validation and human-readable counts.
+ * Preview implementations must never write local data. */
+interface ArchiveSnapshotInspector {
+    fun inspectSnapshot(snapshot: ByteArray): String
+}
+
+data class StandardArchivePreview(val sha256: String, val description: String)
+
 object ArchiveVault {
     // Domain separation from revision-based server snapshots and other apps.
     // Authenticating the unique archive ID prevents swapping two archives.
@@ -106,7 +114,20 @@ object ArchiveVault {
         }
     }
 
-    fun recoverStandard(app: String, entry: VaultArchiveEntry, adapter: SyncAdapter, store: ArchiveStore) {
+    /** Read back a newly uploaded object and compare its complete bytes to
+     * the original upload before reporting a verified backup. */
+    fun backupStandardVerified(app: String, adapter: SyncAdapter, store: ArchiveStore): VaultArchiveEntry {
+        val id = UUID.randomUUID().toString()
+        val plain = adapter.exportSnapshot()
+        val bytes = standardDigest(app, id, plain) + plain
+        val entry = store.createStandard(app, id, bytes)
+        require(entry.app == app && entry.archiveId == id && entry.encryptedBytes == bytes.size.toLong() &&
+            entry.protection == ArchiveProtection.STANDARD)
+        require(MessageDigest.isEqual(bytes, store.read(entry))) { "Uploaded archive could not be verified" }
+        return entry
+    }
+
+    private fun readStandard(app: String, entry: VaultArchiveEntry, store: ArchiveStore): ByteArray {
         require(entry.app == app && entry.protection == ArchiveProtection.STANDARD)
         val bytes = store.read(entry)
         require(bytes.size.toLong() == entry.encryptedBytes &&
@@ -115,6 +136,30 @@ object ArchiveVault {
         require(MessageDigest.isEqual(bytes.copyOfRange(0, 32), standardDigest(app, entry.archiveId, plain))) {
             "Standard archive checksum mismatch"
         }
+        return plain
+    }
+
+    private fun fingerprint(plain: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(plain)
+        .joinToString("") { "%02x".format(it.toInt() and 255) }
+
+    fun previewStandard(app: String, entry: VaultArchiveEntry, adapter: SyncAdapter, store: ArchiveStore): StandardArchivePreview {
+        val plain = readStandard(app, entry, store)
+        val hash = fingerprint(plain)
+        val description = (adapter as? ArchiveSnapshotInspector)?.inspectSnapshot(plain)
+            ?: "Archive checksum verified. This app will validate its contents during recovery."
+        return StandardArchivePreview(hash, description)
+    }
+
+    fun recoverStandard(app: String, entry: VaultArchiveEntry, adapter: SyncAdapter, store: ArchiveStore) {
+        adapter.mergeSnapshot(readStandard(app, entry, store))
+    }
+
+    /** Re-read and bind recovery to the bytes the user explicitly previewed.
+     * The app adapter must still revalidate against current local state. */
+    fun recoverPreviewedStandard(app: String, entry: VaultArchiveEntry, preview: StandardArchivePreview,
+                                 adapter: SyncAdapter, store: ArchiveStore) {
+        val plain = readStandard(app, entry, store)
+        require(fingerprint(plain) == preview.sha256) { "Archive changed after preview" }
         adapter.mergeSnapshot(plain)
     }
 
