@@ -13,6 +13,11 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import com.goblinengine.sync.ArchiveStore
 import com.goblinengine.sync.ArchiveVault
+import com.goblinengine.sync.StandardArchivePreview
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import com.google.android.gms.tasks.Tasks
 import com.goblinengine.sync.VaultArchiveEntry
 import com.goblinengine.sync.SnapshotClient
 import com.goblinengine.sync.SnapshotEnvelope
@@ -40,6 +45,8 @@ class GoblinSync(context: Context) {
     private val store = SyncSettingsStore(this.context, app)
     private val periodicName = "goblinsync.periodic.$app"
     private val launchName = "goblinsync.launch.$app"
+    private val driveName = "goblinsync.drive.$app"
+    private val driveSettings = DriveBackupSettings(this.context, app)
 
     // All operations are serialized within the app process, including manual
     // recovery and changes to connection settings. Do not call on the UI thread.
@@ -159,7 +166,92 @@ class GoblinSync(context: Context) {
         synchronized(lock) { ArchiveVault.list(app, provider) }
 
     internal fun backupStandardArchive(provider: ArchiveStore): VaultArchiveEntry = synchronized(lock) {
-        ArchiveVault.backupStandard(app, host.syncAdapter(), provider)
+        ArchiveVault.backupStandardVerified(app, host.syncAdapter(), provider)
+    }
+
+    internal fun backupDriveNow(provider: DriveArchiveStore, accountHash: String): VaultArchiveEntry = synchronized(lock) {
+        val entry = ArchiveVault.backupStandardVerified(app, host.syncAdapter(), provider)
+        val state = driveSettings.load()
+        if (accountHash.isNotBlank() && (state.accountHash.isEmpty() || state.accountHash == accountHash)) {
+            driveSettings.save(state.copy(accountHash = accountHash, lastVerifiedMillis = System.currentTimeMillis(),
+                message = "Backup uploaded and read-back verified."))
+        }
+        entry
+    }
+
+    internal fun driveStatus(): DriveBackupState = synchronized(lock) { driveSettings.load() }
+
+    internal fun configureDrive(accountHash: String, hours: Int, limit: Int, wifiOnly: Boolean): DriveBackupState = synchronized(lock) {
+        require(accountHash.matches(Regex("[a-f0-9]{64}"))) { "Cannot bind automatic backup to this Google account" }
+        val old = driveSettings.load()
+        val state = DriveBackupState(accountHash, true, hours, limit, wifiOnly,
+            if (old.accountHash == accountHash) old.lastVerifiedMillis else 0,
+            "Automatic standard backups enabled on this device.")
+        driveSettings.save(state)
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED).build()
+        val request = PeriodicWorkRequest.Builder(DriveBackupWorker::class.java, hours.toLong(), TimeUnit.HOURS)
+            .setConstraints(constraints)
+            .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(driveName, ExistingPeriodicWorkPolicy.UPDATE, request)
+        state
+    }
+
+    internal fun disableDrive(): DriveBackupState = synchronized(lock) {
+        val state = runCatching { driveSettings.load() }.getOrDefault(DriveBackupState())
+            .copy(enabled = false, message = "Automatic backups disabled. Existing archives retained.")
+        driveSettings.save(state)
+        WorkManager.getInstance(context).cancelUniqueWork(driveName)
+        state
+    }
+
+    /** Background is upload-only, with no UI resolution, tokens or keys saved.
+     * Serialize authorization, consent and archive operations so a stale job
+     * cannot upload after an account switch or local disable has committed. */
+    internal fun runDriveAutomatic() = synchronized(lock) {
+        val state = driveSettings.load()
+        if (!state.due(System.currentTimeMillis())) return@synchronized
+        fun status(message: String) { driveSettings.save(state.copy(message = message)) }
+        try {
+            val request = AuthorizationRequest.builder()
+                .setRequestedScopes(listOf(Scope(DriveVaultUi.SCOPE))).build()
+            val result = Tasks.await(Identity.getAuthorizationClient(context).authorize(request), 30, TimeUnit.SECONDS)
+            if (result.hasResolution() || !result.grantedScopes.contains(DriveVaultUi.SCOPE) || result.accessToken.isNullOrBlank()) {
+                status("Google needs authorization. Open Drive vault; no backup was uploaded.")
+                return@synchronized
+            }
+            val provider = DriveArchiveStore(requireNotNull(result.accessToken))
+            if (!state.matchesAccount(provider.accountIdentity().fingerprint)) {
+                status("Google account changed. Review automatic backup settings; no backup was uploaded.")
+                return@synchronized
+            }
+            val entries = ArchiveVault.list(app, provider)
+            if (!state.belowCap(entries.size)) {
+                status("Archive safety cap reached. Review Drive backups or increase the cap; no files were deleted.")
+                return@synchronized
+            }
+            ArchiveVault.backupStandardVerified(app, host.syncAdapter(), provider)
+            driveSettings.save(state.copy(lastVerifiedMillis = System.currentTimeMillis(),
+                message = "Automatic backup uploaded and read-back verified."))
+        } catch (e: Exception) {
+            val transient = e is IOException || e is java.util.concurrent.TimeoutException ||
+                e is DriveHttpError && (e.status == 408 || e.status == 429 || e.status in 500..599 && e.status != 507)
+            status(when {
+                e is DriveHttpError && e.status == 401 -> "Google authorization expired. Open Drive vault."
+                e is DriveHttpError && e.status in listOf(403, 507) -> "Drive access or quota prevented backup. No archives were deleted."
+                transient -> "Backup not verified. A network interruption may have left an archive; review the list."
+                else -> "Automatic backup stopped safely. Open Drive vault to review authorization or compatibility."
+            })
+            // Do not immediately retry an ambiguous upload: it may have succeeded.
+        }
+    }
+
+    internal fun previewStandardArchive(entry: VaultArchiveEntry, provider: ArchiveStore): StandardArchivePreview = synchronized(lock) {
+        ArchiveVault.previewStandard(app, entry, host.syncAdapter(), provider)
+    }
+
+    internal fun recoverPreviewedStandardArchive(entry: VaultArchiveEntry, preview: StandardArchivePreview, provider: ArchiveStore) = synchronized(lock) {
+        ArchiveVault.recoverPreviewedStandard(app, entry, preview, host.syncAdapter(), provider)
     }
 
     internal fun recoverStandardArchive(entry: VaultArchiveEntry, provider: ArchiveStore) = synchronized(lock) {
@@ -197,5 +289,15 @@ class SyncWorker(context: Context, parameters: WorkerParameters) : Worker(contex
         if (status.phase == SyncPhase.RETRY && runAttemptCount < 4) Result.retry()
         else if (status.phase == SyncPhase.ERROR || status.phase == SyncPhase.RETRY) Result.failure()
         else Result.success()
+    } catch (_: Exception) { Result.failure() }
+}
+
+
+/** Unique WorkManager periodic job. A background operation never launches
+ * authorization UI, restores data or removes an archive. */
+class DriveBackupWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
+    override fun doWork(): Result = try {
+        GoblinSync(applicationContext).runDriveAutomatic()
+        Result.success()
     } catch (_: Exception) { Result.failure() }
 }

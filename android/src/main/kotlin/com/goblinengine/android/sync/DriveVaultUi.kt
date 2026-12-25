@@ -39,6 +39,8 @@ internal class DriveVaultUi(
     private var dialog: AlertDialog? = null
     private var provider: DriveArchiveStore? = null
     private var account = ""
+    private var accountHash = ""
+    private var settings = DriveBackupState()
 
     private fun alive() = active && !activity.isFinishing && !activity.isDestroyed
 
@@ -82,9 +84,11 @@ internal class DriveVaultUi(
             val store = DriveArchiveStore(requireNotNull(result.accessToken))
             provider = store
             work("Checking Google Drive…", {
-                store.accountLabel() to sync.listArchives(store)
-            }) { (label, entries) ->
-                account = label
+                Triple(store.accountIdentity(), sync.listArchives(store), sync.driveStatus())
+            }) { (identity, entries, state) ->
+                account = identity.label
+                accountHash = identity.fingerprint
+                settings = state
                 menu(entries)
             }
         } catch (_: Exception) { fail("Google did not grant the required file access.") }
@@ -122,8 +126,20 @@ internal class DriveVaultUi(
     }
 
     private fun menu(entries: List<VaultArchiveEntry>) {
+        val same = accountHash.isNotBlank() && settings.accountHash == accountHash
+        val latest = entries.firstOrNull { it.protection == ArchiveProtection.STANDARD }
+        val visible = latest?.let { DateFormat.getDateTimeInstance().format(Date(it.createdMillis)) } ?: "None"
+        val verified = if (same && settings.lastVerifiedMillis > 0)
+            DateFormat.getDateTimeInstance().format(Date(settings.lastVerifiedMillis)) else "None recorded on this device for this account"
+        val automatic = when {
+            settings.enabled && same -> "Every ${settings.intervalHours / 24} day(s) · cap ${settings.archiveLimit} archives"
+            settings.enabled -> "Enabled for another account; review settings"
+            else -> "Off"
+        }
         show(AlertDialog.Builder(activity).setTitle("Google Drive vault")
-            .setMessage("Account: $account\n\n${entries.size} backups. Standard backups need no recovery key. Google and anyone with access to the file can read their contents. Encrypted backups remain optional. Each backup creates a new file.")
+            .setMessage("Account: $account\n\n${entries.size} backups · Latest standard archive: $visible\nLast verified upload on this device: $verified\nAutomatic backup: $automatic" +
+                (if (same && settings.message.isNotBlank()) "\n${settings.message}" else "") +
+                "\n\nStandard backups need no recovery key. Anyone with file access can read their contents. Encrypted backups remain optional. No archives are automatically deleted.")
             .setPositiveButton("Back up") { _, _ -> standardBackup(entries) }
             .setNeutralButton("More") { _, _ -> options(entries) }
             .setNegativeButton("Close") { _, _ -> close() }
@@ -132,9 +148,54 @@ internal class DriveVaultUi(
 
     private fun options(entries: List<VaultArchiveEntry>) {
         show(AlertDialog.Builder(activity).setTitle("Vault actions")
-            .setItems(arrayOf("Recover a backup", "Create encrypted backup")) { _, which ->
-                if (which == 0) choose(entries) else keyDialog(null)
+            .setItems(arrayOf("Recover a backup", "Automatic backup settings", "Create encrypted backup")) { _, which ->
+                when (which) {
+                    0 -> choose(entries)
+                    1 -> automaticSettings(entries)
+                    else -> keyDialog(null)
+                }
             }.setNegativeButton("Back") { _, _ -> menu(entries) }.setOnCancelListener { close() })
+    }
+
+    private fun automaticSettings(entries: List<VaultArchiveEntry>) {
+        val fields = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 8, 32, 8) }
+        val same = accountHash.isNotBlank() && settings.accountHash == accountHash
+        fun selector(title: String, choices: List<String>, index: Int): android.widget.Spinner {
+            fields.addView(TextView(activity).apply { text = title })
+            return android.widget.Spinner(activity).apply {
+                adapter = android.widget.ArrayAdapter(activity, android.R.layout.simple_spinner_dropdown_item, choices)
+                setSelection(index.coerceAtLeast(0))
+                fields.addView(this)
+            }
+        }
+        val hours = listOf(24, 72, 168)
+        val limits = listOf(30, 90, 180)
+        val interval = selector("Backup frequency", listOf("Daily", "Every 3 days", "Weekly"), hours.indexOf(settings.intervalHours))
+        val cap = selector("Safety cap (all accessible app archives)", limits.map { it.toString() }, limits.indexOf(settings.archiveLimit))
+        val wifi = android.widget.CheckBox(activity).apply {
+            text = "Unmetered networks only (usually Wi-Fi)"
+            isChecked = settings.wifiOnly
+            fields.addView(this)
+        }
+        val builder = AlertDialog.Builder(activity).setTitle("Automatic standard backups")
+            .setMessage("Account: $account\n\nEnable uploads to this account without a recovery key. Google and anyone with access can read the snapshots. Android may delay work; if Google requires consent or switches accounts, uploads stop safely. At the cap, automatic uploads stop; review files in Drive. No archive is deleted." +
+                (if (settings.enabled && !same) "\nSaving will replace this device's previous automatic backup account." else ""))
+            .setView(fields).setNegativeButton("Cancel") { _, _ -> menu(entries) }
+            .setPositiveButton("Enable / save") { _, _ ->
+                if (accountHash.isBlank()) { fail("Google did not provide a stable account identifier. Manual backup remains available."); return@setPositiveButton }
+                val selectedHours = hours[interval.selectedItemPosition]
+                val selectedLimit = limits[cap.selectedItemPosition]
+                val selectedWifi = wifi.isChecked
+                work("Saving automatic backup preferences…", {
+                    sync.configureDrive(accountHash, selectedHours, selectedLimit, selectedWifi)
+                }) { state -> settings = state; menu(entries) }
+            }.setOnCancelListener { menu(entries) }
+        if (settings.enabled) builder.setNeutralButton("Disable") { _, _ ->
+            work("Disabling automatic backup…", { sync.disableDrive() }) { state ->
+                settings = state; menu(entries)
+            }
+        }
+        show(builder)
     }
 
     private fun standardBackup(entries: List<VaultArchiveEntry>) {
@@ -144,21 +205,25 @@ internal class DriveVaultUi(
         show(AlertDialog.Builder(activity).setTitle("Back up to Google Drive?")
             .setMessage("Account: $account\n\nNo recovery key needed. The backup may contain your reading history, annotations, notes and library data. Google Drive protects the file with its own access controls, but GoblinSync will not encrypt its contents.")
             .setPositiveButton("Back up") { _, _ ->
-                work("Uploading backup…", { sync.backupStandardArchive(store) }) { uploaded ->
-                    completed("Backup saved. No recovery key needed. Archive: ${uploaded.archiveId}")
+                work("Uploading and verifying backup…", { sync.backupDriveNow(store, accountHash) }) { uploaded ->
+                    completed("Backup saved and read-back verified. No recovery key needed. Archive: ${uploaded.archiveId}")
                 }
             }.setNegativeButton("Cancel") { _, _ -> menu(entries) }.setOnCancelListener { menu(entries) })
     }
 
     private fun standardRecovery(entry: VaultArchiveEntry, entries: List<VaultArchiveEntry>) {
         val store = provider ?: return close()
-        show(AlertDialog.Builder(activity).setTitle("Recover selected backup?")
-            .setMessage("Account: $account\nArchive: ${entry.archiveId}\n\nStandard backup, no key needed. The app will check integrity and validate and merge the selected snapshot, or reject it. Existing data will not be silently overwritten.")
-            .setPositiveButton("Recover") { _, _ ->
-                work("Checking and recovering backup…", { sync.recoverStandardArchive(entry, store) }) {
+        work("Checking archive and preparing recovery preview…", { sync.previewStandardArchive(entry, store) }) { preview ->
+            val builder = AlertDialog.Builder(activity).setTitle(if (preview.canRestore) "Review recovery" else "Recovery blocked")
+                .setMessage("Account: $account\nArchive: ${entry.archiveId}\n\n${preview.description}\n\nStandard backup, no key needed. Recovery rechecks the exact previewed content and validates the merge again.")
+                .setNegativeButton("Back") { _, _ -> choose(entries) }.setOnCancelListener { choose(entries) }
+            if (preview.canRestore) builder.setPositiveButton("Recover") { _, _ ->
+                work("Checking and recovering backup…", { sync.recoverPreviewedStandardArchive(entry, preview, store) }) {
                     completed("Recovery completed. Reopen the app to reload its data.")
                 }
-            }.setNegativeButton("Cancel") { _, _ -> choose(entries) }.setOnCancelListener { choose(entries) })
+            }
+            show(builder)
+        }
     }
 
     private fun choose(entries: List<VaultArchiveEntry>) {
@@ -247,6 +312,7 @@ internal class DriveVaultUi(
         active = false
         provider = null
         account = ""
+        accountHash = ""
         dialog?.dismiss()
         dialog = null
         if (!activity.isDestroyed && !activity.isFinishing) onClosed()
@@ -256,6 +322,7 @@ internal class DriveVaultUi(
         active = false
         provider = null
         account = ""
+        accountHash = ""
         dialog?.dismiss()
         dialog = null
     }

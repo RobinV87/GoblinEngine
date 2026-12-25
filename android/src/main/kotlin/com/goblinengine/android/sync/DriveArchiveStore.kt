@@ -67,10 +67,20 @@ internal class DriveArchiveStore(private val token: String) : ArchiveStore {
         try { json(c) } finally { c.disconnect() }
     }
 
-    fun accountLabel(): String {
-        val user = get("$api/about?fields=" + encode("user(displayName,emailAddress)")).getJSONObject("user")
-        return user.optString("emailAddress").ifBlank { user.optString("displayName").ifBlank { "Google account (address unavailable)" } }
+    data class Account(val label: String, val fingerprint: String)
+
+    fun accountIdentity(): Account {
+        val user = get("$api/about?fields=" + encode("user(displayName,emailAddress,permissionId)")).getJSONObject("user")
+        val label = user.optString("emailAddress").ifBlank { user.optString("displayName").ifBlank { "Google account (address unavailable)" } }
+        // No email, tokens or raw account IDs are persisted by the scheduler.
+        val id = user.optString("permissionId").takeIf { !user.isNull("permissionId") && it.isNotBlank() && it.length <= 1024 }
+        val fingerprint = id?.let { java.security.MessageDigest.getInstance("SHA-256")
+            .digest(("goblinsync-drive-account:" + it).toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte.toInt() and 255) } }.orEmpty()
+        return Account(label, fingerprint)
     }
+
+    fun accountLabel(): String = accountIdentity().label
 
     private fun parse(app: String, obj: JSONObject): VaultArchiveEntry {
         val props = obj.getJSONObject("appProperties")
