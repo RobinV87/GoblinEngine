@@ -7,7 +7,7 @@ plugins {
 }
 repositories { mavenCentral() }
 group = "com.goblinengine"
-version = "0.4.0-alpha.8"
+version = "0.4.0-alpha.9"
 kotlin { jvmToolchain(17) }
 dependencies {
     implementation("com.fasterxml.jackson.core:jackson-core:2.18.6")
