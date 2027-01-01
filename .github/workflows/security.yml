@@ -52,7 +52,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/osv-scanner" scan source --lockfile=build/security/goblinengine.cdx.json --format=json --all-packages > build/security/osv-results.json
+          result=0
+          "$RUNNER_TEMP/osv-scanner" scan source --lockfile=build/security/goblinengine.cdx.json --format=json --all-packages > build/security/osv-results.json || result=$?
+          python security/summarize_osv.py build/security/osv-results.json
+          exit "$result"
       - name: Retain dependency security evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
