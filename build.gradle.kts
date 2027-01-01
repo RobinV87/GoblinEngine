@@ -10,7 +10,7 @@ group = "com.goblinengine"
 version = "0.4.0-alpha.12"
 kotlin { jvmToolchain(17) }
 dependencies {
-    implementation("com.fasterxml.jackson.core:jackson-core:2.18.6")
+    implementation("com.fasterxml.jackson.core:jackson-core:2.18.11")
     testImplementation("junit:junit:4.13.2")
 }
 

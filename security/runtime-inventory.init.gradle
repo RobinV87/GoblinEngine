@@ -1,0 +1,38 @@
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+
+// CI-only task: inventory selected direct and transitive runtime modules.
+// Do not modify the ordinary build or publishing tasks.
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    root.tasks.register('goblinSecurityInventory') {
+        group = 'verification'
+        description = 'Inventory resolved JVM and Android release runtime dependencies'
+        doLast {
+            def components = [:]
+            def configurations = [
+                root.configurations.getByName('runtimeClasspath'),
+                root.project(':android').configurations.getByName('releaseRuntimeClasspath')
+            ]
+            configurations.each { configuration ->
+                def graph = configuration.incoming.resolutionResult
+                if (graph.allDependencies.any { it instanceof UnresolvedDependencyResult }) {
+                    throw new GradleException("Incomplete runtime dependency graph: " + configuration.name)
+                }
+                graph.allComponents.each { component ->
+                    def id = component.id
+                    if (id instanceof ModuleComponentIdentifier) {
+                        components[[id.group, id.module, id.version]] =
+                            [group: id.group, name: id.module, version: id.version]
+                    }
+                }
+            }
+            if (components.isEmpty()) throw new GradleException('No runtime Maven dependencies found')
+            def output = root.file('build/security/maven-components.json')
+            output.parentFile.mkdirs()
+            output.text = JsonOutput.prettyPrint(JsonOutput.toJson(
+                components.values().sort { [it.group, it.name, it.version] })) + '\n'
+        }
+    }
+}

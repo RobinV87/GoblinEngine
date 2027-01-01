@@ -27,6 +27,8 @@ dependencies {
     api(project(":"))
     implementation("androidx.work:work-runtime:2.10.1")
     implementation("com.hierynomus:smbj:0.13.0")
+    // Patched transitive provider version; keep the dependency visible to downstream apps.
+    implementation("org.bouncycastle:bcprov-jdk18on:1.85")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.android.gms:play-services-auth:21.6.0")
     testImplementation("junit:junit:4.13.2")
