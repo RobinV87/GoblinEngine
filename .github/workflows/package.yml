@@ -34,7 +34,7 @@ jobs:
           test -f build/maven-repository/com/goblinengine/goblinengine-core/${VERSION}/goblinengine-core-${VERSION}.jar
           test -f build/maven-repository/com/goblinengine/goblinengine-android/${VERSION}/goblinengine-android-${VERSION}.aar
           grep -q goblinengine-core build/maven-repository/com/goblinengine/goblinengine-android/${VERSION}/goblinengine-android-${VERSION}.pom
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: goblinengine-maven-${{ env.ENGINE_VERSION }}
           path: build/maven-repository/

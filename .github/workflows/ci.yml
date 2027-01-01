@@ -39,7 +39,7 @@ jobs:
         run: ./gradlew --no-daemon :android:testDebugUnitTest --tests '*NasArchiveTest.signedSambaArchiveRoundTrip' --rerun-tasks
       - name: Upload test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-reports
           path: |
@@ -80,7 +80,7 @@ jobs:
           script: ./gradlew --no-daemon :android:connectedDebugAndroidTest
       - name: Upload instrumentation results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-test-api-${{ matrix.api }}
           path: |
