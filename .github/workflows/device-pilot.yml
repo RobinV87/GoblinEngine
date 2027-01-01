@@ -37,7 +37,7 @@ jobs:
           cp "$APK" pilot/BookGoblin-Engine-Pilot.apk
           git rev-parse HEAD > pilot/source-commit.txt
           (cd pilot && sha256sum BookGoblin-Engine-Pilot.apk > SHA256SUMS)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: BookGoblin-Engine-Pilot
           path: pilot/
