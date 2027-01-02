@@ -1,16 +1,16 @@
 plugins {
     `java-library`
     `maven-publish`
-    kotlin("jvm") version "2.2.10"
+    kotlin("jvm") version "2.5.0"
     id("com.android.library") version "8.10.1" apply false
-    kotlin("android") version "2.2.10" apply false
+    kotlin("android") version "2.5.0" apply false
 }
 repositories { mavenCentral() }
 group = "com.goblinengine"
 version = "0.4.0-alpha.14"
 kotlin { jvmToolchain(17) }
 dependencies {
-    implementation("com.fasterxml.jackson.core:jackson-core:2.18.11")
+    implementation("com.fasterxml.jackson.core:jackson-core:2.23.1")
     testImplementation("junit:junit:4.13.2")
 }
 
